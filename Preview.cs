@@ -60,6 +60,7 @@ partial class Preview : Overlay
     /// The mouse is on something: wait a moment, unless a preview is already open.
     public void Hover(Subject on)
     {
+        if (on.Windows.Count == 0 && string.IsNullOrWhiteSpace(on.Name)) { Close(); return; } // an app that gave its icon no label
         (next, leaving) = (on, false);
         wait.Stop();
         if (For != null) { Open(on); return; }

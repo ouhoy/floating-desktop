@@ -4,6 +4,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Windows.Win32;
 using Windows.Win32.Foundation;
@@ -53,6 +54,7 @@ partial class TopBar : Bar
         // The words end 12 from the edge of the screen, exactly above the dock's edge.
         root = new Grid { Padding = new Thickness(Dock.Gap - Space, 0, Dock.Gap - Space, 0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), Children = { weather, right } };
         Content = root;
+        Typography.SetNumeralAlignment(clock, FontNumeralAlignment.Tabular); // or the icons would move a little every time the minute changes
         Tick();
     }
 

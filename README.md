@@ -7,7 +7,7 @@ A floating dock and a top bar for Windows 11, in place of the normal taskbar.
 
 **Dock:** Start, Task view, the apps pinned to your taskbar and everything that is open. Click an app to open it, bring it to the front or minimise it. Point at it for live previews. Right-click it for the same menu the taskbar has, including pin and unpin.
 
-**Top bar:** weather on the left. On the right: hidden icons, keyboard language, network, volume, battery, date and time. Clicking opens Windows' own panels, and scrolling over the volume icon changes the volume.
+**Top bar:** weather on the left. On the right: the icons of your apps, keyboard language, network, volume, battery, date and time. There is no arrow with hidden icons: they are all in the bar, and clicking or right-clicking one does what it does on the taskbar. Clicking the rest opens Windows' own panels, which drop down from the bar. Scrolling over the volume icon changes the volume.
 
 **To quit:** right-click an empty part of the dock and choose "Quit and bring back the taskbar". If the app crashes, the normal taskbar comes back by itself.
 
@@ -15,12 +15,15 @@ A floating dock and a top bar for Windows 11, in place of the normal taskbar.
 
 It is a WinUI 3 app with the taskbar's own acrylic. The real taskbar keeps running, but invisible. The app reads your pins, status icons and weather from it, so they always match Windows. Start, quick settings, notifications, the calendar and the right-click menus are the real ones, moved next to the dock and the top bar.
 
+Panels slide away from the edge the taskbar is on. So while a panel of the top bar is open, the app sets the taskbar's position (Settings > Personalization > Taskbar) to the top, and right after that back to the bottom. When you quit, you get back the position you had.
+
 | File | What it does |
 | --- | --- |
 | `Bar.cs` | The windows themselves: no frame, never take the focus, keep their strip of the screen clear |
 | `Dock.cs`, `TopBar.cs`, `Preview.cs` | What you see |
 | `Taskbar.cs`, `Apps.cs` | Reading the real taskbar, the open windows and the app icons |
-| `Panels.cs` | Moving Windows' own panels into place |
+| `Panels.cs` | Opening Windows' own panels in the right place and direction, and the keyboard shortcuts for them |
+| `Tray.cs` | The icons of your apps |
 | `Weather.cs` | The weather picture |
 
 ## Build
@@ -44,5 +47,8 @@ out\FloatingDesktop.exe
 ## Good to know
 
 - Tried on one Windows 11 PC (ARM, version 26H2, 200 % scale, English). It relies on how the taskbar is built inside, so a Windows update can break parts of it.
+- Notifications and the calendar slide in from the right, as they always do in Windows.
+- On a Windows version without the taskbar position setting, the panels will most likely still slide up. That is not tested.
+- When you change the display scale, the bars disappear for a moment and come back in the new size after 2 to 5 seconds.
 - Start's right-click menu can flash in its old place for one frame as it opens.
 - The weather is the one Windows shows in the taskbar. The app only downloads its picture, from Microsoft's server `assets.msn.com`, and keeps a copy.
