@@ -28,7 +28,7 @@ static class Panels
     static readonly SemaphoreSlim moving = new(1);
     static int anchor;
     static (int X, int Y) shift, submenu; // of the Start button's right-click menu
-    static long asked, opened; // when something was last asked to open, and when something last did
+    static long asked, opened, moved; // when something was last asked to open, when something last did, and when the taskbar last changed sides
     static HWND menu, user; // the menu that is open, and the last window in front that is not a part of the desktop
     const string Core = "Windows.UI.Core.CoreWindow", Quick = "ControlCenterWindow", Keyboards = "Shell_InputSwitchTopLevelWindow";
 
@@ -51,11 +51,11 @@ static class Panels
 
     const SET_WINDOW_POS_FLAGS Move = SET_WINDOW_POS_FLAGS.SWP_NOSIZE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE;
 
-    /// Opens something of Windows' own that belongs under the top bar. x: the middle of what was clicked.
-    public static async void FromTop(int x, Action open)
+    /// Opens something of Windows' own that belongs under the top bar. x: the middle of what was clicked. byTaskbar: it opens from the taskbar's own window.
+    public static async void FromTop(int x, Action open, bool byTaskbar = false)
     {
         (anchor, menu) = (x, default);
-        await Side(top: true);
+        await Side(top: true, byTaskbar);
         long now = asked = Environment.TickCount64;
         open();
         // Once it has closed, or if nothing opens. Moving the taskbar while a panel is open would make the panel jump.
@@ -64,7 +64,10 @@ static class Panels
         if (asked == now) await Side(top: false);
     }
 
-    /// Opens something that belongs above the dock. byTaskbar: it opens from the taskbar's own window.
+    /// The mouse is on something that opens from the taskbar's own window: with the taskbar in place already, a click doesn't have to wait for it.
+    public static void Prepare() { if (!AnyOpen()) FromTop(0, () => { }); }
+
+    /// Opens something that belongs above the dock.
     public static async void FromBottom(int x, Action open, bool byTaskbar = false)
     {
         (anchor, menu) = (x, default);
@@ -80,14 +83,17 @@ static class Panels
         await moving.WaitAsync();
         try
         {
-            if (Taskbar.AtTop == top) return;
-            for (int i = 0; i < 40 && panels.FirstOrDefault(Open) is { IsNull: false } open; i++) // it would jump
+            if (Taskbar.AtTop != top)
             {
-                if (i % 20 == 0) Keys.Close(ClassOf(open) == Quick ? VK_A : VK_ESCAPE); // a second time if the first one only went back a page
-                await Task.Delay(15);
+                for (int i = 0; i < 40 && panels.FirstOrDefault(Open) is { IsNull: false } open; i++) // it would jump
+                {
+                    if (i % 20 == 0) Keys.Close(ClassOf(open) == Quick ? VK_A : VK_ESCAPE); // a second time if the first one only went back a page
+                    await Task.Delay(15);
+                }
+                await Taskbar.MoveTo(top ? Taskbar.Top : Taskbar.Bottom);
+                moved = Environment.TickCount64;
             }
-            await Taskbar.MoveTo(top ? Taskbar.Top : Taskbar.Bottom);
-            if (settle) await Task.Delay(250); // while the taskbar still arranges itself, it closes its own menus again
+            if (settle && moved + 250 - Environment.TickCount64 is var rest and > 0) await Task.Delay((int)rest); // while the taskbar still arranges itself, it closes its own menus again
         }
         finally { moving.Release(); }
     }
@@ -143,12 +149,14 @@ static class Panels
     {
         PInvoke.GetWindowRect(window, out RECT now);
         if (now.Width < 40 || now.Height < 40 || Program(process) is not ("ShellHost" or "ShellExperienceHost" or "StartMenuExperienceHost" or "SearchHost" or "explorer")) return;
+        if (Program(process) == "ShellExperienceHost" && now.Height < (DockTop - BarBottom) * 3 / 4) return; // a notification that pops up; the list of all of them is taller
         if (panels.Add(window) | Open(window)) opened = Environment.TickCount64;
 
         int x = now.left, y = now.top;
-        if (kind == Keyboards || Program(process) == "ShellExperienceHost" && now.Height < (DockTop - BarBottom) * 3 / 4) // lists that belong to the button that opened them
+        if (kind == Keyboards) // this list belongs to the button that opened it
         {
             menu = window;
+            if (Taskbar.AtTop) y = BarBottom;
             x = Math.Clamp(anchor - now.Width / 2, 0, Math.Max(0, PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSCREEN) - now.Width));
         }
         PInvoke.GetWindowRect(Taskbar.Window, out RECT taskbar);

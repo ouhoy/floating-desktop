@@ -70,7 +70,7 @@ partial class TopBar : Bar
     Button Part(string name, FrameworkElement content, Action<int> click)
     {
         // The plate behind a button is the button's own background, so the content brings the space around it.
-        var button = new Button { Content = new Border { Padding = new Thickness(Space, 0, Space, 0), Child = content }, Height = 40, CornerRadius = new CornerRadius(4), Style = (Style)App.Current.Resources["TaskbarButton"] };
+        var button = new Button { Content = new Border { Padding = new Thickness(Space, 0, Space, 0), Child = content }, Height = 40, Padding = default, CornerRadius = new CornerRadius(4), Style = (Style)App.Current.Resources["TaskbarButton"] };
         AutomationProperties.SetName(button, name);
         button.Click += (_, _) => { preview.Close(); click(CentreOf(button)); };
         button.PointerEntered += (_, _) => { if (button != status) preview.Hover(new(button, button.Tag as string ?? name, [], "", CentreOf(button), Below: true)); };
@@ -122,7 +122,11 @@ partial class TopBar : Bar
             shownOthers = All(single);
             others.Children.Clear();
             foreach (var icon in single)
-                others.Children.Add(Part(icon.Name.Replace("Tray Input Indicator ", ""), IsSymbol(icon.Text[0]) ? Symbol(icon.Text[^1]) : Badge(Letters(icon.Text)), x => Panels.FromTop(x, () => _ = Taskbar.Press(icon.Name))));
+            {
+                var button = Part(icon.Name.Replace("Tray Input Indicator ", ""), IsSymbol(icon.Text[0]) ? Symbol(icon.Text[^1]) : Badge(Letters(icon.Text)), x => Panels.FromTop(x, () => _ = Taskbar.Press(icon.Name), byTaskbar: true));
+                button.PointerEntered += (_, _) => Panels.Prepare();
+                others.Children.Add(button);
+            }
         }
     }
 
