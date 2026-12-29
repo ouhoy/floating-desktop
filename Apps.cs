@@ -137,10 +137,14 @@ static class Apps
     /// The app's icon in exactly this many pixels, from the same artwork the taskbar uses.
     public static async Task<ImageSource?> Icon(string id, int pixels, bool light)
     {
-        if (Item(id) is not { } item) return null;
-        try { if (Artwork(item, pixels, light) is { } file) return await Load(file, pixels); }
-        catch (Exception problem) when (problem is COMException or IOException or UnauthorizedAccessException or ArgumentException) { } // no artwork of its own: ask Windows for the icon
-        return Drawn(item, pixels);
+        var bits = await Task.Run(async () => // it can take a while, and the dock should keep moving
+        {
+            if (Item(id) is not { } item) return null;
+            try { if (Artwork(item, pixels, light) is { } file) return await Load(file, pixels); }
+            catch (Exception problem) when (problem is COMException or IOException or UnauthorizedAccessException or ArgumentException) { } // no artwork of its own: ask Windows for the icon
+            return Drawn(item, pixels);
+        });
+        return bits == null ? null : Picture(bits, pixels, pixels);
     }
 
     /// Store apps ship a drawing for each size, with and without a coloured plate behind it. This finds the one the taskbar would pick.
@@ -157,16 +161,16 @@ static class Apps
         return resources.MainResourceMap.TryGetValue("Files/" + logo.Replace('\\', '/'), want)?.ValueAsString is { } file ? Path.Combine(folder, file) : null;
     }
 
-    static async Task<ImageSource> Load(string file, int pixels)
+    static async Task<byte[]> Load(string file, int pixels)
     {
         using var stream = File.OpenRead(file).AsRandomAccessStream();
         var decoder = await BitmapDecoder.CreateAsync(stream);
         var size = new BitmapTransform { ScaledWidth = (uint)pixels, ScaledHeight = (uint)pixels, InterpolationMode = BitmapInterpolationMode.Fant };
         var data = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, size, ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
-        return Picture(data.DetachPixelData(), pixels, pixels);
+        return data.DetachPixelData();
     }
 
-    static unsafe ImageSource? Drawn(IShellItem2 item, int pixels)
+    static unsafe byte[]? Drawn(IShellItem2 item, int pixels)
     {
         HBITMAP bitmap;
         try { ((IShellItemImageFactory)item).GetImage(new SIZE(pixels, pixels), SIIGBF.SIIGBF_ICONONLY, &bitmap); }
@@ -178,7 +182,7 @@ static class Apps
         PInvoke.ReleaseDC(default, screen);
         PInvoke.DeleteObject(bitmap);
         Premultiply(bits);
-        return Picture(bits, pixels, pixels);
+        return bits;
     }
 
     /// Windows gives icons with their full colours at see-through edges, and WinUI expects them dimmed. Without this every icon gets a bright, rough outline.

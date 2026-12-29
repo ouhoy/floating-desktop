@@ -18,6 +18,7 @@ namespace FloatingDesktop;
 static class Motion
 {
     public static readonly (Vector2 A, Vector2 B) Travel = (new(0.55f, 0), new(0, 1)), Stop = (new(0, 0), new(0, 1)), Fall = (new(0.7f, 0), new(1, 0.5f)), Rise = (new(0.215f, 0.61f), new(0.355f, 1)), Both = (new(0.4f, 0), new(0.6f, 1));
+    public const double TravelTime = 350;
     static readonly Windows.UI.ViewManagement.UISettings settings = new();
 
     /// Next to nothing when the user has turned off animation effects in Windows.
@@ -44,16 +45,94 @@ static class Motion
         visual.ImplicitAnimations = all;
     }
 
-    public static void Widen(FrameworkElement part, double width, double ms, double wait, (Vector2 A, Vector2 B) curve, Action? then = null)
+    public static void Widen(FrameworkElement part, double width, double ms, (Vector2 A, Vector2 B) curve)
     {
-        var grow = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = true };
-        if (wait > 0) grow.KeyFrames.Add(new LinearDoubleKeyFrame { Value = part.ActualWidth, KeyTime = Time(wait) });
-        grow.KeyFrames.Add(new SplineDoubleKeyFrame { Value = width, KeyTime = Time(wait + ms), KeySpline = new() { ControlPoint1 = curve.A.ToPoint(), ControlPoint2 = curve.B.ToPoint() } });
+        var grow = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = true, KeyFrames = { new SplineDoubleKeyFrame { Value = width, KeyTime = Time(ms), KeySpline = new() { ControlPoint1 = curve.A.ToPoint(), ControlPoint2 = curve.B.ToPoint() } } } };
         Storyboard.SetTarget(grow, part);
         Storyboard.SetTargetProperty(grow, "Width");
-        var board = new Storyboard { Children = { grow } };
-        board.Completed += (_, _) => then?.Invoke();
-        board.Begin();
+        new Storyboard { Children = { grow } }.Begin();
+    }
+}
+
+/// What the icons lie on: acrylic with an edge and a shadow. All of it follows one number, half its width, and Windows' compositor animates that together with the icons, however busy this app is.
+partial class Plate : Grid
+{
+    readonly CompositionPropertySet shape;
+    readonly CompositionColorBrush edge;
+    double half;
+
+    public Plate(SystemBackdrop material, float height, float round)
+    {
+        var make = ElementCompositionPreview.GetElementVisual(this).Compositor;
+        shape = make.CreatePropertySet();
+        shape.InsertScalar("Half", 0);
+        shape.InsertScalar("Middle", 0);
+        SizeChanged += (_, e) => shape.InsertScalar("Middle", (float)e.NewSize.Width / 2);
+        void Follow(CompositionObject what, string property, string formula)
+        {
+            var follow = make.CreateExpressionAnimation(formula);
+            follow.SetReferenceParameter("shape", shape);
+            what.StartAnimation(property, follow);
+        }
+        ShapeVisual Outline(float inset, CompositionBrush paint)
+        {
+            var line = make.CreateRoundedRectangleGeometry();
+            line.CornerRadius = new(round - inset);
+            Follow(line, "Offset", $"Vector2(shape.Middle - shape.Half + {inset}, {inset})");
+            Follow(line, "Size", $"Vector2(Max(0, 2 * (shape.Half - {inset})), {height - 2 * inset})");
+            var drawn = make.CreateSpriteShape(line);
+            (drawn.StrokeBrush, drawn.StrokeThickness) = (paint, 1);
+            var visual = make.CreateShapeVisual();
+            visual.RelativeSizeAdjustment = Vector2.One;
+            visual.Shapes.Add(drawn);
+            return visual;
+        }
+
+        var all = make.CreateContainerVisual();
+        all.RelativeSizeAdjustment = Vector2.One;
+        for (int ring = 0; ring < 10; ring++) // the shadow: each line around the dock is a little fainter
+        {
+            var line = Outline(-ring - 0.5f, make.CreateColorBrush(Windows.UI.Color.FromArgb((byte)(0.22 * (10 - ring) * (10 - ring)), 0, 0, 0)));
+            line.Offset = new(0, 2, 0);
+            all.Children.InsertAtBottom(line);
+        }
+        Border under = new(), over = new();
+        ElementCompositionPreview.SetElementChildVisual(under, all);
+        Children.Add(under);
+
+        // The acrylic comes in a left and a right half, because only a whole piece of it can have round corners. They move apart and together, and each is cut off in the middle.
+        for (int side = 0; side < 2; side++)
+        {
+            var glass = new SystemBackdropElement { SystemBackdrop = material, CornerRadius = new CornerRadius(round) };
+            var half = new Grid { Children = { glass } };
+            var cut = make.CreateRectangleClip(0, 0, 0, height);
+            Follow(cut, side == 0 ? "Right" : "Left", "shape.Middle");
+            if (side == 1) Follow(cut, "Right", "2 * shape.Middle");
+            var visual = ElementCompositionPreview.GetElementVisual(half);
+            (visual.Clip, visual.BorderMode) = (cut, CompositionBorderMode.Soft);
+            ElementCompositionPreview.SetIsTranslationEnabled(glass, true);
+            Follow(ElementCompositionPreview.GetElementVisual(glass), "Translation.X", side == 0 ? "shape.Middle - shape.Half" : "shape.Half - shape.Middle");
+            Children.Add(half);
+        }
+        ElementCompositionPreview.SetElementChildVisual(over, Outline(0.5f, edge = make.CreateColorBrush()));
+        Children.Add(over);
+        Height = height;
+    }
+
+    public bool Light { set => edge.Color = Windows.UI.Color.FromArgb((byte)(value ? 0x66 : 0x1A), 255, 255, 255); }
+
+    public void Resize(double half, double wait)
+    {
+        if (half == this.half) return;
+        if (this.half == 0) shape.InsertScalar("Half", (float)half);
+        else
+        {
+            var grow = shape.Compositor.CreateScalarKeyFrameAnimation();
+            grow.InsertKeyFrame(1, (float)half, shape.Compositor.CreateCubicBezierEasingFunction(Motion.Travel.A, Motion.Travel.B));
+            (grow.Duration, grow.DelayTime) = (Motion.Time(Motion.TravelTime), Motion.Time(wait));
+            shape.StartAnimation("Half", grow);
+        }
+        this.half = half;
     }
 }
 
@@ -64,8 +143,9 @@ partial class Dock : Bar
     const double Edge = 2; // with the space around a plate that makes 6, as above and below it
 
     readonly Canvas icons = new() { Height = Size + Gap, VerticalAlignment = VerticalAlignment.Bottom }; // down to the edge of the screen, where the mouse ends up by itself
-    readonly Grid root, card;
+    readonly Grid root;
     readonly TaskbarAcrylic acrylic = new();
+    readonly Plate plate;
     readonly DockButton start = new("Start"), taskView = new("Task view");
     readonly Dictionary<string, DockButton> apps = [];
     List<DockButton> slots; // everything in the dock from left to right, also an app that is on its way out
@@ -91,18 +171,8 @@ partial class Dock : Bar
         start.RightTapped += (_, e) => { e.Handled = true; preview.Close(); Panels.FromBottom(CentreOf(start), () => App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_X)); };
         taskView.Click += (_, _) => { preview.Close(); App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_TAB); };
 
-        var corners = new CornerRadius(12);
-        card = new Grid
-        {
-            Width = 0, Height = Size, Margin = new Thickness(0, 0, 0, Gap), VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center,
-            Children =
-            {
-                new Border { CornerRadius = corners, Background = new SolidColorBrush(Microsoft.UI.Colors.Gray), Margin = new Thickness(1), Shadow = new ThemeShadow(), Translation = new Vector3(0, 0, 12) },
-                new SystemBackdropElement { SystemBackdrop = acrylic, CornerRadius = corners },
-                new Border { CornerRadius = corners, BorderThickness = new Thickness(1), Style = (Style)App.Current.Resources["DockEdgeStyle"], Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) },
-            },
-        };
-        root = new Grid { Children = { card, icons }, Visibility = Visibility.Collapsed }; // until the first list of apps is here
+        plate = new Plate(acrylic, (float)Size, 12) { Margin = new Thickness(0, 0, 0, Gap), VerticalAlignment = VerticalAlignment.Bottom };
+        root = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), Children = { plate, icons }, Visibility = Visibility.Collapsed }; // until the first list of apps is here
         root.RightTapped += (_, e) => Menu(root, e.GetPosition(root));
         Content = root;
         PInvoke.RegisterShellHookWindow(Handle);
@@ -128,7 +198,7 @@ partial class Dock : Bar
     {
         light = value;
         root.RequestedTheme = value ? ElementTheme.Light : ElementTheme.Dark;
-        acrylic.Light = value;
+        acrylic.Light = plate.Light = value;
         Pictures();
     }
 
@@ -224,8 +294,7 @@ partial class Dock : Bar
     double Arrange(int at = -1, bool opening = false, bool dragged = false)
     {
         double wide = ScreenWidth / Scale, cell = Math.Min(DockButton.CellWidth, (wide - 2 * Gap - 2 * Edge) / slots.Count);
-        width = cell * slots.Count + 2 * Edge;
-        double left = Math.Round((wide - width) / 2 * Scale) / Scale + Edge, last = 0;
+        double left = Math.Round((wide - cell * slots.Count - 2 * Edge) / 2 * Scale) / Scale, last = 0;
         int far = at < 0 ? 0 : Math.Max(at, slots.Count - 1 - at);
         double step = Math.Min(17, 100.0 / Math.Max(1, far));
         for (int i = 0; i < slots.Count; i++)
@@ -233,30 +302,31 @@ partial class Dock : Bar
             double wait = at < 0 ? 0 : step * (opening ? far - Math.Abs(i - at) : i < at ? at - i - 1 : i - at);
             if (i != at || !opening) last = Math.Max(last, wait);
             slots[i].Width = cell;
-            if (slots[i] != held || !dragging) slots[i].MoveTo(left + i * cell, wait, dragged);
+            if (slots[i] != held || !dragging) slots[i].MoveTo(left + Edge + i * cell, wait, dragged);
         }
-        if (width != card.Width)
-        {
-            Reach(Math.Max(width, card.ActualWidth));
-            Motion.Widen(card, width, root.Visibility == Visibility.Visible ? 350 : 1, opening ? 20 : last, Motion.Travel, () => Reach(width)); // 20: the icons start a frame later
-        }
+        plate.Resize(wide / 2 - left, opening ? 0 : last);
+        Reach(wide / 2 - left, opening ? 0 : last + Motion.TravelTime);
         Settle();
         return last + 175;
     }
 
-    double width;
+    double reach;
+
+    /// Clicks beside the dock are for the desktop. A smaller dock first has to finish getting smaller.
+    async void Reach(double half, double wait)
+    {
+        double before = reach;
+        reach = half;
+        if (half < before) await Task.Delay(Motion.Time(wait));
+        if (reach != half) return; // changed again meanwhile
+        int middle = ScreenWidth / 2, pixels = (int)((half + 16) * Scale); // with its shadow
+        PInvoke.SetWindowRgn(Handle, PInvoke.CreateRectRgn(middle - pixels, 0, middle + pixels, (int)Math.Ceiling((Size + Gap + 8) * Scale)), true);
+    }
 
     void Settle()
     {
         root.UpdateLayout();
         Panels.StartX = CentreOf(start);
-    }
-
-    /// Clicks beside the dock are for the desktop.
-    void Reach(double width)
-    {
-        int middle = ScreenWidth / 2, half = (int)((width / 2 + 16) * Scale); // with its shadow
-        PInvoke.SetWindowRgn(Handle, PInvoke.CreateRectRgn(middle - half, 0, middle + half, (int)Math.Ceiling((Size + Gap + 8) * Scale)), true);
     }
 
     /// The whole dock comes up from the edge of the screen.
@@ -390,7 +460,8 @@ partial class DockButton : Button
     readonly Border mark = new() { Width = 0, Height = 3, CornerRadius = new CornerRadius(1.5), VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 7) };
     readonly Border plate = new() { Margin = new Thickness((CellWidth - 52) / 2, 6, (CellWidth - 52) / 2, 6), CornerRadius = new CornerRadius(6), Opacity = 0, OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(167) } };
     readonly Visual visual, whole;
-    bool calls, arriving, lifted, placed;
+    bool calls, arriving, lifted;
+    long since; // when it was put into the dock
     double shown;
 
     public DockButton(string name)
@@ -414,7 +485,7 @@ partial class DockButton : Button
         AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => ScaleTo(0.79f)), true);
         foreach (var let in new[] { PointerReleasedEvent, PointerCanceledEvent, PointerCaptureLostEvent, PointerExitedEvent })
             AddHandler(let, new PointerEventHandler((_, _) => { if (!lifted) ScaleTo(1); }), true);
-        Loaded += async (_, _) => { await Task.Delay(50); placed = true; }; // until then it has no place to come from
+        Loaded += (_, _) => since = Environment.TickCount64;
     }
 
     float scale = 1;
@@ -434,7 +505,8 @@ partial class DockButton : Button
     public void MoveTo(double x, double wait, bool quick)
     {
         if (Canvas.GetLeft(this) == x) return;
-        if (placed && quick) Motion.Glide(whole, 333, 0, Motion.Stop); else if (placed) Motion.Glide(whole, 350, wait, Motion.Travel);
+        bool placed = since != 0 && Environment.TickCount64 - since > 50; // until then it has no place to come from
+        if (placed && quick) Motion.Glide(whole, 333, 0, Motion.Stop); else if (placed) Motion.Glide(whole, Motion.TravelTime, wait, Motion.Travel);
         Canvas.SetLeft(this, x);
     }
 
@@ -496,6 +568,6 @@ partial class DockButton : Button
         plate.Opacity = !plain && (calls || IsFront) ? 1 : 0;
         if (shown == width) return;
         shown = width;
-        Motion.Widen(mark, width, width == 0 ? 150 : 333, 0, width == 0 ? Motion.Fall : Motion.Stop);
+        Motion.Widen(mark, width, width == 0 ? 150 : 333, width == 0 ? Motion.Fall : Motion.Stop);
     }
 }
