@@ -48,6 +48,7 @@ partial class Dock : Bar
             Height = Size, Margin = new Thickness(Gap, 0, Gap, Gap), VerticalAlignment = VerticalAlignment.Bottom,
             Children =
             {
+                new Border { CornerRadius = corners, Background = new SolidColorBrush(Microsoft.UI.Colors.Gray), Margin = new Thickness(1), Shadow = new ThemeShadow(), Translation = new Vector3(0, 0, 12) },
                 new SystemBackdropElement { SystemBackdrop = acrylic, CornerRadius = corners },
                 new Border { CornerRadius = corners, BorderThickness = new Thickness(1), Style = (Style)App.Current.Resources["DockEdgeStyle"] },
                 icons,

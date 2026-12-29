@@ -177,7 +177,22 @@ static class Apps
         fixed (byte* first = bits) PInvoke.GetDIBits(screen, bitmap, 0, (uint)pixels, first, &info, DIB_USAGE.DIB_RGB_COLORS);
         PInvoke.ReleaseDC(default, screen);
         PInvoke.DeleteObject(bitmap);
+        Premultiply(bits);
         return Picture(bits, pixels);
+    }
+
+    /// Windows gives icons with their full colours at see-through edges, and WinUI expects them dimmed. Without this every icon gets a bright, rough outline.
+    public static void Premultiply(byte[] bits)
+    {
+        bool solid = true, dimmed = true;
+        for (int i = 0; i < bits.Length; i += 4)
+        {
+            solid &= bits[i + 3] == 0; // an old icon without transparency
+            dimmed &= Math.Max(bits[i], Math.Max(bits[i + 1], bits[i + 2])) <= bits[i + 3];
+        }
+        for (int i = 0; i < bits.Length; i++)
+            if (i % 4 == 3) { if (solid) bits[i] = 255; }
+            else if (!solid && !dimmed) bits[i] = (byte)((bits[i] * bits[i | 3] + 127) / 255);
     }
 
     static WriteableBitmap Picture(byte[] bits, int pixels)

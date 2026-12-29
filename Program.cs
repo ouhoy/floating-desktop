@@ -59,7 +59,9 @@ static class Program
             (Weather.Picture("Something new", false) == "CloudyV3", "unknown weather"),
             (Apps.Key(@"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\winver.exe") == Path.Combine(Environment.SystemDirectory, "winver.exe").ToLowerInvariant(), "known folder"),
             (Apps.Key("MSEdge") == "msedge", "app id"),
+            (Dimmed(200, 100, 0, 128) is [100, 50, 0, 128] && Dimmed(100, 50, 0, 128) is [100, 50, 0, 128] && Dimmed(9, 8, 7, 0) is [9, 8, 7, 255], "icon edges"),
         ];
+        static byte[] Dimmed(params byte[] pixel) { Apps.Premultiply(pixel); return pixel; }
         var wrong = checks.Where(check => !check.Right).Select(check => check.What).ToList();
         Directory.CreateDirectory(Folder);
         File.WriteAllText(Path.Combine(Folder, "check.txt"), wrong.Count == 0 ? $"All {checks.Length} checks passed" : "Wrong: " + string.Join(", ", wrong));

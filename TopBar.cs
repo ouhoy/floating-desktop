@@ -30,7 +30,7 @@ partial class TopBar : Bar
     public TopBar(Preview preview) : base("Top bar", PInvoke.ABE_TOP, Height)
     {
         this.preview = preview;
-        degrees.Margin = new Thickness(10, 0, 8, 0);
+        degrees.Margin = new Thickness(10, 0, 8, 2);
         weather = Part("Weather", new StackPanel { Orientation = Orientation.Horizontal, Children = { picture, degrees, sky } }, () => App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_W));
         weather.HorizontalAlignment = HorizontalAlignment.Left;
         weather.Visibility = Visibility.Collapsed;
@@ -50,7 +50,7 @@ partial class TopBar : Bar
         Tick();
     }
 
-    static TextBlock Words(Windows.UI.Text.FontWeight weight) => new() { FontFamily = Fonts.Text, FontSize = 14, FontWeight = weight, VerticalAlignment = VerticalAlignment.Center };
+    static TextBlock Words(Windows.UI.Text.FontWeight weight) => new() { FontFamily = Fonts.Text, FontSize = 14, FontWeight = weight, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 2) /* capitals exactly level with the icons */ };
 
     static TextBlock Symbol(string symbol) => new()
     {
