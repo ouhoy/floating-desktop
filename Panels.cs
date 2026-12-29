@@ -64,52 +64,53 @@ static class Panels
         if (asked == now) await Side(top: false);
     }
 
-    /// Opens something that belongs above the dock.
-    public static async void FromBottom(int x, Action open)
+    /// Opens something that belongs above the dock. byTaskbar: it opens from the taskbar's own window.
+    public static async void FromBottom(int x, Action open, bool byTaskbar = false)
     {
         (anchor, menu) = (x, default);
-        await Side(top: false);
+        await Side(top: false, byTaskbar);
         asked = Environment.TickCount64;
         open();
     }
 
     static bool AnyOpen() => panels.Any(Open);
 
-    static async Task Side(bool top)
+    static async Task Side(bool top, bool settle = false)
     {
         await moving.WaitAsync();
         try
         {
             if (Taskbar.AtTop == top) return;
-            if (AnyOpen()) // it closes when something else comes to the front
+            for (int i = 0; i < 40 && panels.FirstOrDefault(Open) is { IsNull: false } open; i++) // it would jump
             {
-                ToFront(PInvoke.IsWindowVisible(user) ? user : PInvoke.GetShellWindow());
-                for (int i = 0; i < 40 && AnyOpen(); i++) await Task.Delay(15);
+                if (i % 20 == 0) Keys.Close(ClassOf(open) == Quick ? VK_A : VK_ESCAPE); // a second time if the first one only went back a page
+                await Task.Delay(15);
             }
             await Taskbar.MoveTo(top ? Taskbar.Top : Taskbar.Bottom);
+            if (settle) await Task.Delay(250); // while the taskbar still arranges itself, it closes its own menus again
         }
         finally { moving.Release(); }
     }
 
-    static void ToFront(HWND window)
+    static string ClassOf(HWND window)
     {
-        App.Press(VK_NONAME); // Windows only lets the program that got the last input move the focus; no app reacts to this key
-        PInvoke.SetForegroundWindow(window);
+        Span<char> text = stackalloc char[64];
+        return new(text[..PInvoke.GetClassName(window, text)]);
     }
 
     static unsafe void OnEvent(HWINEVENTHOOK hook, uint what, HWND window, int part, int child, uint thread, uint time)
     {
         if (part != 0 || child != 0 || window.IsNull) return;
-        Span<char> text = stackalloc char[64];
-        string kind = new(text[..PInvoke.GetClassName(window, text)]);
+        string kind = ClassOf(window);
         if (what == PInvoke.EVENT_SYSTEM_FOREGROUND)
         {
             if (window == Taskbar.Window) GiveFocusBack();
             else if (kind is not (Core or Quick or Keyboards or "XamlExplorerHostIslandWindow" or "WindowsDashboard" or "Windows.UI.Input.InputSite.WindowClass") && ProcessOf(window) != Environment.ProcessId) user = window;
             return;
         }
-        if (kind is not (Core or Quick or Keyboards or "Xaml_WindowedPopupClass")) return;
         uint process = ProcessOf(window);
+        if (process == Tray.Clicked && what == PInvoke.EVENT_OBJECT_SHOW) OffTheBar(window);
+        if (kind is not (Core or Quick or Keyboards or "Xaml_WindowedPopupClass")) return;
         Watch(process);
         if (kind != "Xaml_WindowedPopupClass") Place(window, kind, process);
         else if (PInvoke.IsWindowVisible(window) && PInvoke.GetWindowThreadProcessId(window, null) == PInvoke.GetWindowThreadProcessId(Taskbar.Window, null)) PlacePopup(window);
@@ -133,7 +134,9 @@ static class Panels
     {
         do await Task.Delay(300);
         while ((Open(menu) || menu.IsNull && Environment.TickCount64 - asked < 1500) && PInvoke.GetForegroundWindow() == Taskbar.Window); // a menu that is open or still opening
-        if (PInvoke.GetForegroundWindow() == Taskbar.Window && PInvoke.IsWindowVisible(user)) ToFront(user);
+        if (PInvoke.GetForegroundWindow() != Taskbar.Window || !PInvoke.IsWindowVisible(user)) return;
+        App.Press(VK_NONAME); // Windows only lets the program that got the last input move the focus; no app reacts to this key
+        PInvoke.SetForegroundWindow(user);
     }
 
     static unsafe void Place(HWND window, string kind, uint process)
@@ -175,6 +178,14 @@ static class Panels
         }
     }
 
+    /// The menus of the apps' icons open at the mouse, which is on the top bar. This hangs them below it.
+    static void OffTheBar(HWND window)
+    {
+        PInvoke.GetWindowRect(window, out RECT now);
+        if (now.top >= BarBottom || now.bottom <= 0 || now.Height < 24 || now.Height > DockTop - BarBottom || ((WINDOW_STYLE)PInvoke.GetWindowLong(window, WINDOW_LONG_PTR_INDEX.GWL_STYLE) & WINDOW_STYLE.WS_CAPTION) == WINDOW_STYLE.WS_CAPTION) return;
+        PInvoke.SetWindowPos(window, default, now.left, BarBottom, 0, 0, Move);
+    }
+
     static string Program(uint id)
     {
         try { return Process.GetProcessById((int)id).ProcessName; }
@@ -196,7 +207,8 @@ static unsafe class Keys
 
     static readonly HOOKPROC onKey = OnKey; // kept here so that it is not cleaned up while Windows still calls it
     static DispatcherQueue main = null!;
-    static bool held, alone; // the Windows key is down, and no other key was pressed since
+    static bool alone; // no other key was pressed since the Windows key went down
+    static VIRTUAL_KEY held; // the Windows key that is down
     static VIRTUAL_KEY taken; // the key that is down and was kept from Windows
 
     /// On a thread of its own: Windows holds back every key press until this has answered.
@@ -221,10 +233,11 @@ static unsafe class Keys
         static bool Down(VIRTUAL_KEY key) => PInvoke.GetAsyncKeyState((int)key) < 0;
         if (key is VK_LWIN or VK_RWIN)
         {
-            if (down && !held) alone = true;
-            held = down;
-            if (down || !alone || !Taskbar.AtTop) return false;
-            main.TryEnqueue(() => Panels.FromBottom(Panels.StartX, () => { App.Press(VK_NONAME); App.Release(key); App.Press(VK_LWIN); })); // Start would open at the top
+            if (down && held == 0) alone = true;
+            bool start = !down && alone && Taskbar.AtTop;
+            held = down || start ? key : 0; // Windows doesn't know yet that it came up
+            if (!start) return false;
+            main.TryEnqueue(() => Panels.FromBottom(Panels.StartX, () => { LetGo(); App.Press(VK_LWIN); })); // Start would open at the top
             return true;
         }
         if (!down)
@@ -235,10 +248,33 @@ static unsafe class Keys
         }
         alone = false;
         if (key == taken) return true; // still held
-        if (!held || key is not (VK_A or VK_N or VK_K or VK_P) || Down(VK_CONTROL) || Down(VK_SHIFT) || Down(VK_MENU)) return false; // quick settings, notifications, cast, project
+        if (held == 0 || key is not (VK_A or VK_N or VK_K or VK_P) || Down(VK_CONTROL) || Down(VK_SHIFT) || Down(VK_MENU)) return false; // quick settings, notifications, cast, project
         taken = key;
         App.Press(VK_NONAME); // or Windows would open Start when the Windows key comes up
-        main.TryEnqueue(() => Panels.FromTop(0, () => { if (held) App.Press(key); else App.Press(VK_LWIN, key); }));
+        main.TryEnqueue(() => Panels.FromTop(0, () => Shortcut(key)));
         return true;
+    }
+
+    /// The Windows key and another one, also when the user still holds the first.
+    static void Shortcut(VIRTUAL_KEY key)
+    {
+        if (held != 0) App.Press(key); else App.Press(VK_LWIN, key);
+    }
+
+    /// Closes a panel: with the shortcut that opened it, or with Escape.
+    public static void Close(VIRTUAL_KEY key)
+    {
+        if (key != VK_ESCAPE) { Shortcut(key); return; }
+        LetGo(); // or it would be another shortcut
+        App.Press(key);
+    }
+
+    /// The Windows key comes up without opening Start.
+    static void LetGo()
+    {
+        if (held == 0) return;
+        App.Press(VK_NONAME);
+        App.Release(held);
+        held = 0;
     }
 }

@@ -17,7 +17,7 @@ static unsafe class Tray
         public uint Id, Message, Version;
         public Guid Guid;
         public string Tip = "";
-        public bool Hidden, OwnLabel; // OwnLabel: the app shows a label of its own
+        public bool Hidden, OwnLabel, Met; // OwnLabel: the app shows a label of its own. Met: the app has said how it wants to hear about clicks
         public byte[] Pixels = [];
         public int Width, Height;
         public RECT Place; // on the screen, for apps that open something next to their icon
@@ -39,7 +39,7 @@ static unsafe class Tray
         public uint BalloonIcon;
     }
 
-    /// The question where an icon is: its top left corner (1) or its bottom right one (2).
+    /// The question where an icon is: its top left corner (1) or its size (2).
     [StructLayout(LayoutKind.Sequential, Pack = 4)]
     struct Asked { public uint Magic, What, Size, Padding, Owner, Id; public Guid Guid; }
 
@@ -131,7 +131,7 @@ static unsafe class Tray
             var parcel = (COPYDATASTRUCT*)l.Value;
             if (parcel->dwData == 3 && parcel->cbData >= sizeof(Asked) && Where(*(Asked*)parcel->lpData) is { } where) return where;
             var answer = parcel->dwData == 0 && parcel->cbData == sizeof(BarRequest) ? PassOn(window, w, *(BarRequest*)parcel->lpData) : PInvoke.SendMessage(Taskbar.Window, message, w, l);
-            return parcel->dwData == 1 && parcel->cbData >= sizeof(Sent) && Take((Sent*)parcel->lpData, answer.Value != 0) ? new(1) : answer;
+            return parcel->dwData == 1 && parcel->cbData >= sizeof(Sent) ? new(Take((Sent*)parcel->lpData, answer.Value != 0) ? 1 : 0) : answer;
         }
         if (message is PInvoke.WM_COMMAND or >= PInvoke.WM_USER and < 0xC000) return PInvoke.SendMessage(Taskbar.Window, message, w, l);
         if (message == TaskbarCreated) GoInFront(); // Explorer restarted
@@ -146,27 +146,28 @@ static unsafe class Tray
         return PInvoke.DefWindowProc(window, message, w, l);
     }
 
-    /// known: the taskbar accepted it too.
+    /// known: what the taskbar answered. Returns what the app gets to hear.
     static bool Take(Sent* sent, bool known)
     {
         const uint magic = 0x34753423;
-        if (sent->Magic != magic || sent->What is not (Add or Modify or Delete or SetVersion)) return false;
+        if (sent->Magic != magic || sent->What is not (Add or Modify or Delete or SetVersion)) return known;
         var guid = (sent->Flags & HasGuid) != 0 ? sent->Guid : default;
-        if (own.Contains(guid)) return false;
+        if (own.Contains(guid)) return known;
         lock (items)
         {
             var item = items.Find(item => item.Is(sent->Owner, sent->Id, guid));
             if (sent->What == Delete)
             {
-                if (item == null) return false;
+                if (item == null) return known;
                 items.Remove(item);
                 changed();
-                return false; // the taskbar's answer is right
+                return true;
             }
             if (sent->What == SetVersion)
             {
-                if (item != null) item.Version = sent->Version;
-                return false;
+                if (item == null) return known;
+                item.Version = sent->Version;
+                return true;
             }
             if (item == null)
             {
@@ -179,7 +180,10 @@ static unsafe class Tray
             if ((sent->Flags & HasState) != 0 && (sent->StateMask & 1) != 0) item.Hidden = (sent->State & 1) != 0;
             if ((sent->Flags & HasIcon) != 0) Copy(new((void*)sent->Icon), item); // now, because the app may throw its icon away right after this
             changed();
-            return sent->What == Add; // the taskbar refuses an icon that it already has, but the app should know that it worked
+            // The taskbar refuses an icon that it already has, but the app should know that it worked.
+            // One that was there before this started only sends a change. When that fails, it adds its icon again, with everything there is to know.
+            item.Met |= sent->What == Add || item.Message != 0;
+            return item.Met && (known || sent->What == Add);
         }
     }
 
@@ -194,7 +198,7 @@ static unsafe class Tray
     {
         lock (items)
             return items.Find(item => item.Is(asked.Owner, asked.Id, asked.Guid)) is { Place: { IsEmpty: false } place }
-                ? new LRESULT(asked.What == 1 ? place.top << 16 | place.left & 0xFFFF : place.bottom << 16 | place.right & 0xFFFF) : null;
+                ? new LRESULT(asked.What == 1 ? place.top << 16 | place.left & 0xFFFF : place.Height << 16 | place.Width) : null;
     }
 
     static void Copy(HICON icon, Item item)
@@ -257,13 +261,18 @@ static unsafe class Tray
 
     public const uint Select = 0x400, PopupOpen = 0x406, PopupClose = 0x407; // NIN_*
 
+    /// The program whose icon was clicked last.
+    public static uint Clicked { get; private set; }
+
     /// Tells the app what the mouse did on its icon, the way the taskbar would.
     public static void Tell(Item item, params uint[] events)
     {
         uint process;
         PInvoke.GetWindowThreadProcessId(item.Owner, &process);
         PInvoke.AllowSetForegroundWindow(process); // so that its menu or window can come to the front
+        if (events[^1] != PInvoke.WM_MOUSEMOVE && events[^1] is not (PopupOpen or PopupClose)) Clicked = process;
         PInvoke.GetCursorPos(out var at);
+        at.Y = Panels.BarBottom; // where its menu should start
         foreach (uint what in events)
         {
             if (what is Select or PInvoke.WM_CONTEXTMENU && item.Version < 3) continue;

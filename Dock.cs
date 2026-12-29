@@ -156,7 +156,7 @@ partial class Dock : Bar
         {
             e.Handled = true;
             preview.Close();
-            Panels.FromBottom(CentreOf(button), () => _ = Taskbar.Menu("Appid: " + button.Id));
+            Panels.FromBottom(CentreOf(button), () => _ = Taskbar.Menu("Appid: " + button.Id), byTaskbar: true);
         };
         button.PointerPressed += (_, e) => { if (e.GetCurrentPoint(button).Properties.IsMiddleButtonPressed) _ = Apps.Launch(button.Id); }; // one more window, like on the taskbar
         return button;
