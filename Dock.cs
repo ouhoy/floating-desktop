@@ -39,7 +39,7 @@ partial class Dock : Bar
         icons.Children.Add(taskView);
         foreach (var button in new[] { start, taskView }) Watch(button);
         start.Click += (_, _) => { preview.Close(); App.Press(VIRTUAL_KEY.VK_LWIN); };
-        start.RightTapped += (_, e) => { e.Handled = true; preview.Close(); App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_X); };
+        start.RightTapped += (_, e) => { e.Handled = true; preview.Close(); Panels.Expect(CentreOf(start), below: false); App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_X); };
         taskView.Click += (_, _) => { preview.Close(); App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_TAB); };
 
         var corners = new CornerRadius(12);
@@ -124,6 +124,7 @@ partial class Dock : Bar
             apps.Remove(key);
         }
 
+        Panels.StartX = CentreOf(start);
         var front = Apps.Front();
         calling.Remove(front);
         double width = Math.Min(DockButton.CellWidth, (ScreenWidth / Scale - 2 * Gap - 16) / (order.Count + 2));
