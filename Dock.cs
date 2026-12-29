@@ -190,7 +190,7 @@ partial class Dock : Bar
         menu.Items.Add(Item("Task Manager", "\uE9D9", () => App.Press(VIRTUAL_KEY.VK_CONTROL, VIRTUAL_KEY.VK_SHIFT, VIRTUAL_KEY.VK_ESCAPE)));
         menu.Items.Add(Item("Taskbar settings", "\uE713", () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:taskbar"))));
         menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(Item("Quit and bring back the taskbar", "\uE7E8", App.Current.Quit));
+        menu.Items.Add(Item("Quit and bring back the taskbar", "\uE7E8", () => App.Current.Quit()));
         var user = PInvoke.GetForegroundWindow();
         menu.Closed += (_, _) => { PInvoke.SetForegroundWindow(user); MayTakeFocus = false; };
         MayTakeFocus = true;

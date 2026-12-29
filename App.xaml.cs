@@ -19,7 +19,7 @@ public partial class App : Application
     Dock? dock;
     Preview? preview;
     bool reading, again;
-    int seconds;
+    int seconds, oldScale;
 
     public App()
     {
@@ -58,7 +58,13 @@ public partial class App : Application
         soon.Tick += (_, _) => { dock.Refresh(); top.OnWallpaper(); Refresh(); };
         clock = DispatcherQueue.GetForCurrentThread().CreateTimer();
         clock.Interval = TimeSpan.FromSeconds(1);
-        clock.Tick += (_, _) => { top.Tick(); if (++seconds % 3 == 0) Refresh(); };
+        clock.Tick += (_, _) =>
+        {
+            top.Tick();
+            if (++seconds % 3 == 0) Refresh();
+            oldScale = top.HasOldScale ? oldScale + 1 : 0;
+            if (oldScale == 2) Quit(startAgain: true); // new windows are the only way to the new scale
+        };
         clock.Start();
         OnSettings();
         Refresh();
@@ -97,7 +103,7 @@ public partial class App : Application
         top?.OnWallpaper();
     }
 
-    public void Quit()
+    public void Quit(bool startAgain = false)
     {
         foreach (var hook in hooks) hook.Dispose(); // first, or the returning taskbar would set things off again
         clock!.Stop();
@@ -105,6 +111,7 @@ public partial class App : Application
         Panels.Stop();
         top!.Release();
         dock!.Release();
+        if (startAgain) Environment.Exit(Program.Again); // the guard does the rest
         Taskbar.Show();
         Taskbar.Edge = Program.Edge;
         Environment.Exit(0); // Exit() leaves the program running without windows

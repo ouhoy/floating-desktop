@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Composition.SystemBackdrops;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
@@ -91,11 +92,13 @@ abstract unsafe class Bar : Overlay
 
     readonly uint edge;
     readonly double thickness;
+    readonly uint firstDpi;
     RECT place;
+    bool placing;
 
     protected Bar(string title, uint edge, double thickness) : base(title)
     {
-        (this.edge, this.thickness) = (edge, thickness);
+        (this.edge, this.thickness, firstDpi) = (edge, thickness, PInvoke.GetDpiForWindow(Taskbar.Window));
         Reserve();
     }
 
@@ -115,8 +118,15 @@ abstract unsafe class Bar : Overlay
         PInvoke.SHAppBarMessage(PInvoke.ABM_REMOVE, ref data);
     }
 
+    /// Windows announces every move of the taskbar many times over, also while a panel is sliding open.
+    void PlaceSoon()
+    {
+        if (!placing) placing = DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, Place);
+    }
+
     void Place()
     {
+        placing = false;
         int size = (int)Math.Round(thickness * Scale);
         var data = Data();
         var want = edge == PInvoke.ABE_TOP ? new RECT(0, 0, ScreenWidth, size) : new RECT(0, ScreenHeight - size, ScreenWidth, ScreenHeight);
@@ -134,12 +144,15 @@ abstract unsafe class Bar : Overlay
 
     protected virtual void OnPlaced(RECT where) { }
 
+    /// The user chose another display scale and this window still has the old one. Windows is late to tell windows about it or doesn't at all, but the taskbar always has the new scale at once.
+    public bool HasOldScale => PInvoke.GetDpiForWindow(Taskbar.Window) is var now && now != 0 && now != firstDpi && now != PInvoke.GetDpiForWindow(Handle);
+
     protected override nint? OnMessage(uint message, WPARAM w, LPARAM l)
     {
-        if (message == Changed && w.Value == PInvoke.ABN_POSCHANGED) DispatcherQueue.TryEnqueue(Place);
+        if (message == Changed && w.Value == PInvoke.ABN_POSCHANGED) PlaceSoon();
         else if (message == Changed && w.Value == PInvoke.ABN_FULLSCREENAPP) { if (l.Value != 0) AppWindow.Hide(); else AppWindow.Show(false); }
         else if (message == TaskbarCreated) { Taskbar.Hide(); Reserve(); App.Current.Refresh(); } // Explorer restarted
-        else if (message is PInvoke.WM_DISPLAYCHANGE or PInvoke.WM_DPICHANGED) DispatcherQueue.TryEnqueue(Place);
+        else if (message is PInvoke.WM_DISPLAYCHANGE or PInvoke.WM_DPICHANGED) PlaceSoon();
         else if (message == PInvoke.WM_SETTINGCHANGE) App.Current.OnSettings();
         return base.OnMessage(message, w, l);
     }

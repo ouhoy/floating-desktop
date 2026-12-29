@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Windows.Win32;
 
 namespace FloatingDesktop;
 
@@ -34,13 +35,23 @@ static class Program
     /// Where the user has the normal taskbar.
     public static readonly int Edge = Taskbar.Edge;
 
+    /// The app's exit code when it wants to be started again.
+    public const int Again = 77;
+
     /// A second copy that waits for the app to end, even by a crash, and then brings the normal taskbar back.
     static int Guard(int id, int edge)
     {
-        try { Process.GetProcessById(id).WaitForExit(); }
+        uint code = 0;
+        try
+        {
+            var app = Process.GetProcessById(id);
+            using var handle = app.SafeHandle; // ExitCode only works for whoever started the program
+            app.WaitForExit();
+            PInvoke.GetExitCodeProcess(handle, out code);
+        }
         catch (ArgumentException) { } // already gone
-        Taskbar.Show();
         Taskbar.Edge = edge;
+        if (code == Again) Process.Start(Environment.ProcessPath!); else Taskbar.Show();
         return 0;
     }
 
