@@ -85,7 +85,7 @@ partial class TopBar : Bar
         string text = DateTime.Now.ToString("ddd d MMM  HH:mm");
         if (clock.Text != text) clock.Text = text;
         time.Tag = DateTime.Now.ToString("D");
-        if (ticks++ % 20 == 1) OnWallpaper();
+        if (ticks++ % 10 == 1) OnWallpaper();
     }
 
     public void Show(Taskbar.Contents contents)
@@ -161,7 +161,7 @@ partial class TopBar : Bar
     Border Badge(string letters) => new()
     {
         MinWidth = 22, Height = 16, CornerRadius = new CornerRadius(5), Padding = new Thickness(4, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center, Style = (Style)App.Current.Resources["Badge"],
-        Child = new TextBlock { Text = letters, FontFamily = Fonts.Text, FontSize = 12, FontWeight = FontWeights.Bold, Foreground = cutOut, IsTextScaleFactorEnabled = false, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, -1, 0, 0) },
+        Child = new TextBlock { Text = letters, FontFamily = Fonts.Text, FontSize = 12, FontWeight = FontWeights.Bold, Foreground = cutOut, IsTextScaleFactorEnabled = false, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, letters[0] is >= '\u0590' and < '\u0800' ? -3 : -1, 0, 0) /* Arabic letters reach further down */ },
     };
 
     /// As short as on a Mac: "ENG" is "A", "FRA" is "FR". Two keyboards for one language ("ENG" above "UK") show the country, and other scripts keep their own sign.
@@ -241,11 +241,12 @@ partial class TopBar : Bar
     public void OnWallpaper()
     {
         if (!AppWindow.IsVisible) return;
-        ElementTheme Theme(Windows.UI.Color behind) => Brightness(behind) > 0.55 ? ElementTheme.Light : ElementTheme.Dark;
+        // The bar's own words are in the picture too, so it takes a clear difference to change their colour. Otherwise a grey wallpaper would make them flicker.
+        static ElementTheme Theme(Windows.UI.Color behind, ElementTheme now) => Brightness(behind) > (now == ElementTheme.Light ? 0.48 : 0.62) ? ElementTheme.Light : ElementTheme.Dark;
         int left = (int)(Math.Max(140, weather.ActualWidth) * Scale), side = (int)(Math.Max(280, right.ActualWidth) * Scale);
-        weather.RequestedTheme = Theme(Wallpaper(0, left));
+        weather.RequestedTheme = Theme(Wallpaper(0, left), weather.RequestedTheme);
         var colour = Wallpaper(ScreenWidth - side, side);
-        right.RequestedTheme = Theme(colour);
+        right.RequestedTheme = Theme(colour, right.RequestedTheme);
         double dim = right.RequestedTheme == ElementTheme.Light ? 1 : Math.Min(1, 0.35 / Math.Max(0.01, Brightness(colour))); // easy to read on the white plate
         cutOut.Color = Windows.UI.Color.FromArgb(255, (byte)(colour.R * dim), (byte)(colour.G * dim), (byte)(colour.B * dim));
     }

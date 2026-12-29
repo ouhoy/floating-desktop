@@ -50,7 +50,7 @@ static class Program
         (bool Right, string What)[] checks =
         [
             (TopBar.Letters(["ENG"]) == "A" && TopBar.Letters(["FRA"]) == "FR" && TopBar.Letters(["ENG", "UK"]) == "UK" && TopBar.Letters(["\u0639"]) == "\u0639", "keyboard language"),
-            (Tray.IsSymbol([128, 128, 128, 128, 0, 0, 0, 0]) && !Tray.IsSymbol([0, 0, 255, 255]) && !Tray.IsSymbol([0, 0, 0, 255, 255, 255, 255, 255]), "one-colour icon"),
+            (Tray.IsSymbol([255, 255, 255, 255, 64, 64, 64, 128, 0, 0, 0, 0]) && !Tray.IsSymbol([0, 0, 255, 255]) && !Tray.IsSymbol([0, 0, 0, 255, 255, 255, 255, 255]), "one-colour icon"),
             (Weather.IsTemperature("47°F") && Weather.IsTemperature("-3°C") && Weather.IsTemperature("8°"), "temperature"),
             (!Weather.IsTemperature("Clear") && !Weather.IsTemperature("Stocks up 3%"), "not a temperature"),
             (Weather.Picture("Clear", true) == "ClearNightV3" && Weather.Picture("Sunny", false) == "SunnyDayV3", "clear sky"),

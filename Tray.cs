@@ -246,6 +246,7 @@ static unsafe class Tray
             if (alpha < 128) continue;
             int low = Math.Min(pixels[i], Math.Min(pixels[i + 1], pixels[i + 2])) * 255 / alpha, high = Math.Max(pixels[i], Math.Max(pixels[i + 1], pixels[i + 2])) * 255 / alpha;
             if (high - low > 24) return false;
+            if (alpha < 240) continue; // some programs draw soft edges too dark
             (darkest, brightest) = (Math.Min(darkest, low), Math.Max(brightest, high));
         }
         return brightest - darkest < 48;

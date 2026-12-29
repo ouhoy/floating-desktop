@@ -55,7 +55,7 @@ public partial class App : Application
         soon = DispatcherQueue.GetForCurrentThread().CreateTimer();
         soon.Interval = TimeSpan.FromMilliseconds(60);
         soon.IsRepeating = false;
-        soon.Tick += (_, _) => { dock.Refresh(); Refresh(); };
+        soon.Tick += (_, _) => { dock.Refresh(); top.OnWallpaper(); Refresh(); };
         clock = DispatcherQueue.GetForCurrentThread().CreateTimer();
         clock.Interval = TimeSpan.FromSeconds(1);
         clock.Tick += (_, _) => { top.Tick(); if (++seconds % 3 == 0) Refresh(); };
