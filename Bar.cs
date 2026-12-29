@@ -46,6 +46,7 @@ abstract unsafe class Overlay : Window
 
         onMessage = (window, message, w, l, _, _) => OnMessage(message, w, l) is { } answer ? new LRESULT(answer) : PInvoke.DefSubclassProc(window, message, w, l);
         PInvoke.SetWindowSubclass(Handle, onMessage, 1, 0);
+        PInvoke.SetWindowPos(Handle, default, 0, 0, 0, 0, SET_WINDOW_POS_FLAGS.SWP_FRAMECHANGED | SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
     }
 
     void Set(DWMWINDOWATTRIBUTE what, uint value) => PInvoke.DwmSetWindowAttribute(Handle, what, &value, 4);
@@ -53,6 +54,7 @@ abstract unsafe class Overlay : Window
     protected virtual nint? OnMessage(uint message, WPARAM w, LPARAM l)
     {
         if (message == PInvoke.WM_MOUSEACTIVATE) return (nint)PInvoke.MA_NOACTIVATE;
+        if (message == PInvoke.WM_NCCALCSIZE) return 0; // the window has no frame, only content
         if (message != PInvoke.WM_ERASEBKGND) return null;
         PInvoke.GetClientRect(Handle, out RECT all);
         PInvoke.FillRect(new HDC((void*)w.Value), &all, new HBRUSH(PInvoke.GetStockObject(GET_STOCK_OBJECT_FLAGS.BLACK_BRUSH).Value));

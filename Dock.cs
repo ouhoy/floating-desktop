@@ -41,7 +41,7 @@ partial class Dock : Bar
         var corners = new CornerRadius(12);
         var card = new Grid
         {
-            Height = Size, Margin = new Thickness(Gap), VerticalAlignment = VerticalAlignment.Bottom,
+            Height = Size, Margin = new Thickness(Gap, 0, Gap, Gap), VerticalAlignment = VerticalAlignment.Bottom,
             Children =
             {
                 new SystemBackdropElement { SystemBackdrop = acrylic, CornerRadius = corners },

@@ -59,6 +59,9 @@
                 </Setter>
             </Style>
 
+            <Style x:Key="GoodText" TargetType="TextBlock"><Setter Property="Foreground" Value="{ThemeResource SystemFillColorSuccessBrush}" /></Style>
+            <Style x:Key="CautionText" TargetType="TextBlock"><Setter Property="Foreground" Value="{ThemeResource SystemFillColorCautionBrush}" /></Style>
+            <Style x:Key="CriticalText" TargetType="TextBlock"><Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" /></Style>
             <Style x:Key="OpenMark" TargetType="Border"><Setter Property="Background" Value="{ThemeResource ControlStrongFillColorDefaultBrush}" /></Style>
             <Style x:Key="FrontMark" TargetType="Border"><Setter Property="Background" Value="{ThemeResource AccentFillColorDefaultBrush}" /></Style>
             <Style x:Key="DockEdgeStyle" TargetType="Border"><Setter Property="BorderBrush" Value="{ThemeResource DockEdge}" /></Style>

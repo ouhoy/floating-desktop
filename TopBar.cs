@@ -52,7 +52,7 @@ partial class TopBar : Bar
 
     static TextBlock Symbol(string symbol) => new()
     {
-        Text = symbol, FontFamily = Fonts.IsBattery(symbol) ? Fonts.Battery : Fonts.Symbols, FontSize = 16,
+        Text = symbol, FontFamily = Fonts.IsBattery(symbol) && Fonts.Battery is { } battery ? battery : Fonts.Symbols, FontSize = 16,
         HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsTextScaleFactorEnabled = false,
     };
 
@@ -124,10 +124,16 @@ partial class TopBar : Bar
         if (icon.Text.Length == 2)
         {
             if (!Fonts.IsBattery(icon.Text[1])) cell.Children[0].Opacity = 0.36;
-            else if (icon.Colour is { } colour && (colour >> 16 & 0xFF, colour >> 8 & 0xFF, colour & 0xFF) is var (r, g, b) && Math.Max(r, Math.Max(g, b)) - Math.Min(r, Math.Min(g, b)) > 24)
-                ((TextBlock)cell.Children[1]).Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, (byte)r, (byte)g, (byte)b));
+            else if (icon.Colour is { } colour && Tint(colour) is { } tint) ((TextBlock)cell.Children[1]).Style = (Style)App.Current.Resources[tint];
         }
         return cell;
+    }
+
+    /// The taskbar's colour is chosen for its own background. This gives the same one for the wallpaper: charging green, saving yellow, low red.
+    static string? Tint(uint colour)
+    {
+        int r = (int)(colour >> 16 & 0xFF), g = (int)(colour >> 8 & 0xFF), b = (int)(colour & 0xFF);
+        return Math.Max(r, Math.Max(g, b)) - Math.Min(r, Math.Min(g, b)) < 24 ? null : g > r ? "GoodText" : g > r / 2 ? "CautionText" : "CriticalText";
     }
 
     async void ShowWeather(string temperature, string words)

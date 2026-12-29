@@ -115,8 +115,20 @@ static class Fonts
 {
     public static readonly Microsoft.UI.Xaml.Media.FontFamily Symbols = new("Segoe Fluent Icons");
     public static readonly Microsoft.UI.Xaml.Media.FontFamily Text = new("Segoe UI Variable");
-    /// The wide battery comes from a font inside the taskbar's own folder.
-    public static readonly Microsoft.UI.Xaml.Media.FontFamily Battery = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"SystemApps\MicrosoftWindows.Client.Core_cw5n1h2txyewy\SystemTray\Assets\Sysbatt.ttf") + "#SysBatt Fluent Icons");
+    /// The wide battery comes from a font in the taskbar's own folder. WinUI only loads fonts from next to the app, so it is copied there from this PC.
+    public static readonly Microsoft.UI.Xaml.Media.FontFamily? Battery = FromTaskbar();
+
+    static Microsoft.UI.Xaml.Media.FontFamily? FromTaskbar()
+    {
+        const string name = "Sysbatt.ttf";
+        string copy = Path.Combine(AppContext.BaseDirectory, name);
+        try
+        {
+            if (!File.Exists(copy)) File.Copy(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"SystemApps\MicrosoftWindows.Client.Core_cw5n1h2txyewy\SystemTray\Assets", name), copy);
+            return new($"ms-appx:///{name}#SysBatt Fluent Icons");
+        }
+        catch (Exception problem) when (problem is IOException or UnauthorizedAccessException) { return null; } // an older Windows, with its battery in the normal icon font
+    }
 
     public static bool IsBattery(string text) => text.Length == 1 && text[0] is '\uE317' or '\uEB1A' or '\uF1E8' or >= '\uF849' and <= '\uF851' or >= '\uF8D0' and <= '\uF8EC';
 }
