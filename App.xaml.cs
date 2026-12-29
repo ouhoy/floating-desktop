@@ -1,0 +1,122 @@
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using Microsoft.Win32;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.UI.Accessibility;
+using Windows.Win32.UI.Input.KeyboardAndMouse;
+
+namespace FloatingDesktop;
+
+public partial class App : Application
+{
+    public static new App Current => (App)Application.Current;
+
+    readonly WINEVENTPROC onEvent; // kept here so that it is not cleaned up while Windows still calls it
+    readonly List<IDisposable> hooks = [];
+    DispatcherQueueTimer? soon, clock;
+    TopBar? top;
+    Dock? dock;
+    bool reading, again;
+    int seconds;
+
+    public App()
+    {
+        InitializeComponent();
+        onEvent = OnEvent;
+        UnhandledException += (_, problem) => File.AppendAllText(Path.Combine(Program.Folder, "problems.txt"), $"{DateTime.Now:u} {problem.Exception}\n");
+    }
+
+    /// The taskbar has its own light or dark setting, apart from the one for apps.
+    public static bool Light => Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 1) is not 0;
+
+    protected override void OnLaunched(LaunchActivatedEventArgs start)
+    {
+        Directory.CreateDirectory(Program.Folder);
+        Panels.Start();
+        top = new TopBar();
+        dock = new Dock();
+        Taskbar.Hide();
+        top.AppWindow.Show(false);
+        dock.AppWindow.Show(false);
+
+        Hook(PInvoke.EVENT_SYSTEM_FOREGROUND, PInvoke.EVENT_SYSTEM_FOREGROUND);
+        Hook(PInvoke.EVENT_OBJECT_CREATE, PInvoke.EVENT_OBJECT_HIDE);
+        Hook(PInvoke.EVENT_OBJECT_CLOAKED, PInvoke.EVENT_OBJECT_UNCLOAKED);
+
+        soon = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        soon.Interval = TimeSpan.FromMilliseconds(60);
+        soon.IsRepeating = false;
+        soon.Tick += (_, _) => { dock.Refresh(); Refresh(); };
+        clock = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        clock.Interval = TimeSpan.FromSeconds(1);
+        clock.Tick += (_, _) => { top.Tick(); if (++seconds % 3 == 0) Refresh(); };
+        clock.Start();
+        OnSettings();
+        Refresh();
+    }
+
+    internal int CentreOf(DockButton button) => dock!.CentreOf(button);
+
+    void Hook(uint from, uint to) => hooks.Add(PInvoke.SetWinEventHook(from, to, null, onEvent, 0, 0, PInvoke.WINEVENT_OUTOFCONTEXT | PInvoke.WINEVENT_SKIPOWNPROCESS));
+
+    void OnEvent(HWINEVENTHOOK hook, uint what, HWND window, int part, int child, uint thread, uint time)
+    {
+        if (part == 0 && child == 0 && !window.IsNull) soon!.Start();
+    }
+
+    /// Reads the real taskbar again and shows what changed.
+    public async void Refresh()
+    {
+        again = reading;
+        if (reading || dock == null) return;
+        reading = true;
+        do
+        {
+            again = false;
+            if (await Task.Run(Taskbar.Read) is { } contents)
+            {
+                dock!.Show(contents.Apps);
+                top!.Show(contents);
+            }
+        } while (again);
+        reading = false;
+    }
+
+    /// Light or dark mode, the wallpaper or the region may have changed.
+    public void OnSettings()
+    {
+        dock?.SetLight(Light);
+        top?.OnWallpaper();
+    }
+
+    public void Quit()
+    {
+        foreach (var hook in hooks) hook.Dispose(); // first, or the returning taskbar would set things off again
+        clock!.Stop();
+        soon!.Stop();
+        Panels.Stop();
+        top!.Release();
+        dock!.Release();
+        Taskbar.Show();
+        Exit();
+    }
+
+    /// Presses keys as if on the keyboard, all down and then all up again.
+    internal static void Press(params VIRTUAL_KEY[] keys)
+    {
+        INPUT Key(VIRTUAL_KEY key, KEYBD_EVENT_FLAGS flags) => new() { type = INPUT_TYPE.INPUT_KEYBOARD, Anonymous = { ki = { wVk = key, dwFlags = flags } } };
+        INPUT[] inputs = [.. keys.Select(key => Key(key, 0)), .. keys.Reverse().Select(key => Key(key, KEYBD_EVENT_FLAGS.KEYEVENTF_KEYUP))];
+        PInvoke.SendInput(inputs, System.Runtime.CompilerServices.Unsafe.SizeOf<INPUT>());
+    }
+}
+
+static class Fonts
+{
+    public static readonly Microsoft.UI.Xaml.Media.FontFamily Symbols = new("Segoe Fluent Icons");
+    public static readonly Microsoft.UI.Xaml.Media.FontFamily Text = new("Segoe UI Variable");
+    /// The wide battery comes from a font inside the taskbar's own folder.
+    public static readonly Microsoft.UI.Xaml.Media.FontFamily Battery = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"SystemApps\MicrosoftWindows.Client.Core_cw5n1h2txyewy\SystemTray\Assets\Sysbatt.ttf") + "#SysBatt Fluent Icons");
+
+    public static bool IsBattery(string text) => text.Length == 1 && text[0] is '\uE317' or '\uEB1A' or '\uF1E8' or >= '\uF849' and <= '\uF851' or >= '\uF8D0' and <= '\uF8EC';
+}

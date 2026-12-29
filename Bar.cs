@@ -1,0 +1,171 @@
+using System.Runtime.InteropServices;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Composition.SystemBackdrops;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Graphics.Dwm;
+using Windows.Win32.Graphics.Gdi;
+using Windows.Win32.UI.Shell;
+using Windows.Win32.UI.WindowsAndMessaging;
+
+namespace FloatingDesktop;
+
+/// A borderless window that shows the desktop behind it, never takes the focus and stays out of Alt+Tab.
+abstract unsafe class Overlay : Window
+{
+    public readonly HWND Handle;
+    readonly SUBCLASSPROC onMessage;
+
+    public double Scale => PInvoke.GetDpiForWindow(Handle) / 96.0;
+    protected static int ScreenWidth => PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSCREEN);
+    protected static int ScreenHeight => PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CYSCREEN);
+
+    protected Overlay(string title)
+    {
+        Title = title;
+        SystemBackdrop = new ClearBackdrop();
+        Handle = new((void*)WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var look = OverlappedPresenter.Create();
+        look.SetBorderAndTitleBar(false, false);
+        look.IsResizable = look.IsMaximizable = look.IsMinimizable = false;
+        look.IsAlwaysOnTop = true;
+        AppWindow.SetPresenter(look);
+        AppWindow.IsShownInSwitchers = false;
+
+        PInvoke.SetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_STYLE, unchecked((int)WINDOW_STYLE.WS_POPUP)); // no frame at all
+        var style = (WINDOW_EX_STYLE)PInvoke.GetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
+        PInvoke.SetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, (int)(style | WINDOW_EX_STYLE.WS_EX_NOACTIVATE | WINDOW_EX_STYLE.WS_EX_TOOLWINDOW));
+        Set(DWMWINDOWATTRIBUTE.DWMWA_WINDOW_CORNER_PREFERENCE, 1); // square, or Windows would round and outline the invisible window
+        Set(DWMWINDOWATTRIBUTE.DWMWA_BORDER_COLOR, 0xFFFFFFFE); // none
+        var empty = PInvoke.CreateRectRgn(-2, -2, -1, -1);
+        PInvoke.DwmEnableBlurBehindWindow(Handle, new DWM_BLURBEHIND { dwFlags = 3, fEnable = true, hRgnBlur = empty }); // makes black see-through
+        PInvoke.DeleteObject(empty);
+
+        onMessage = (window, message, w, l, _, _) => OnMessage(message, w, l) is { } answer ? new LRESULT(answer) : PInvoke.DefSubclassProc(window, message, w, l);
+        PInvoke.SetWindowSubclass(Handle, onMessage, 1, 0);
+    }
+
+    void Set(DWMWINDOWATTRIBUTE what, uint value) => PInvoke.DwmSetWindowAttribute(Handle, what, &value, 4);
+
+    protected virtual nint? OnMessage(uint message, WPARAM w, LPARAM l)
+    {
+        if (message == PInvoke.WM_MOUSEACTIVATE) return (nint)PInvoke.MA_NOACTIVATE;
+        if (message != PInvoke.WM_ERASEBKGND) return null;
+        PInvoke.GetClientRect(Handle, out RECT all);
+        PInvoke.FillRect(new HDC((void*)w.Value), &all, new HBRUSH(PInvoke.GetStockObject(GET_STOCK_OBJECT_FLAGS.BLACK_BRUSH).Value));
+        return 1;
+    }
+}
+
+/// A strip along the top or bottom of the screen that other windows keep clear of.
+abstract unsafe class Bar : Overlay
+{
+    static readonly uint Changed = PInvoke.RegisterWindowMessage("FloatingDesktopBar"), TaskbarCreated = PInvoke.RegisterWindowMessage("TaskbarCreated");
+
+    readonly uint edge;
+    readonly double thickness;
+    RECT place;
+
+    protected Bar(string title, uint edge, double thickness) : base(title)
+    {
+        (this.edge, this.thickness) = (edge, thickness);
+        Reserve();
+    }
+
+    APPBARDATA Data() => new() { cbSize = (uint)sizeof(APPBARDATA), hWnd = Handle, uCallbackMessage = Changed, uEdge = edge };
+
+    void Reserve()
+    {
+        var data = Data();
+        PInvoke.SHAppBarMessage(PInvoke.ABM_NEW, ref data);
+        place = default;
+        Place();
+    }
+
+    public void Release()
+    {
+        var data = Data();
+        PInvoke.SHAppBarMessage(PInvoke.ABM_REMOVE, ref data);
+    }
+
+    void Place()
+    {
+        int size = (int)Math.Round(thickness * Scale);
+        var data = Data();
+        var want = edge == PInvoke.ABE_TOP ? new RECT(0, 0, ScreenWidth, size) : new RECT(0, ScreenHeight - size, ScreenWidth, ScreenHeight);
+        data.rc = want;
+        PInvoke.SHAppBarMessage(PInvoke.ABM_QUERYPOS, ref data); // the invisible taskbar already keeps part of the bottom clear
+        if (edge == PInvoke.ABE_TOP) data.rc.bottom = want.bottom; else data.rc.top = Math.Min(want.top, data.rc.bottom);
+        if (!data.rc.Equals(place))
+        {
+            place = data.rc;
+            PInvoke.SHAppBarMessage(PInvoke.ABM_SETPOS, ref data);
+        }
+        AppWindow.MoveAndResize(new(want.left, want.top, want.Width, want.Height));
+        OnPlaced(want);
+    }
+
+    protected virtual void OnPlaced(RECT where) { }
+
+    protected override nint? OnMessage(uint message, WPARAM w, LPARAM l)
+    {
+        if (message == Changed && w.Value == PInvoke.ABN_POSCHANGED) DispatcherQueue.TryEnqueue(Place);
+        else if (message == Changed && w.Value == PInvoke.ABN_FULLSCREENAPP) { if (l.Value != 0) AppWindow.Hide(); else AppWindow.Show(false); }
+        else if (message == TaskbarCreated) { Taskbar.Hide(); Reserve(); App.Current.Refresh(); } // Explorer restarted
+        else if (message is PInvoke.WM_DISPLAYCHANGE or PInvoke.WM_DPICHANGED) DispatcherQueue.TryEnqueue(Place);
+        else if (message == PInvoke.WM_SETTINGCHANGE) App.Current.OnSettings();
+        return base.OnMessage(message, w, l);
+    }
+}
+
+/// Lets the desktop show through the whole window.
+partial class ClearBackdrop : SystemBackdrop
+{
+    static Windows.UI.Composition.Compositor? compositor;
+    static nint queue;
+
+    protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop target, XamlRoot root)
+    {
+        base.OnTargetConnected(target, root);
+        if (compositor == null)
+        {
+            if (Windows.System.DispatcherQueue.GetForCurrentThread() == null) CreateDispatcherQueueController(new() { Size = 12, Thread = 2, Apartment = 0 }, out queue);
+            compositor = new();
+        }
+        target.SystemBackdrop = compositor.CreateColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
+    }
+
+    protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop target)
+    {
+        base.OnTargetDisconnected(target);
+        target.SystemBackdrop = null;
+    }
+
+    struct Options { public int Size, Thread, Apartment; }
+    [DllImport("CoreMessaging.dll")] static extern int CreateDispatcherQueueController(Options options, out nint controller);
+}
+
+/// The taskbar's material. The ready-made one turns flat grey in windows without the focus, which these always are.
+partial class TaskbarAcrylic : SystemBackdrop
+{
+    readonly DesktopAcrylicController controller = new() { Kind = DesktopAcrylicKind.Base };
+    readonly SystemBackdropConfiguration state = new() { IsInputActive = true };
+
+    public bool Light { set => state.Theme = value ? SystemBackdropTheme.Light : SystemBackdropTheme.Dark; }
+
+    protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop target, XamlRoot root)
+    {
+        base.OnTargetConnected(target, root);
+        controller.SetSystemBackdropConfiguration(state);
+        controller.AddSystemBackdropTarget(target);
+    }
+
+    protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop target)
+    {
+        base.OnTargetDisconnected(target);
+        controller.RemoveSystemBackdropTarget(target);
+    }
+}
