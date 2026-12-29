@@ -216,6 +216,8 @@ static class Panels
 static unsafe class Keys
 {
     public const nuint Ours = 0xF10A7; // marks the keys that this app presses itself
+    /// The Windows key and a number, from 0 for the first app. Null leaves it to Windows.
+    public static volatile Action<int>? Number;
 
     static readonly HOOKPROC onKey = OnKey; // kept here so that it is not cleaned up while Windows still calls it
     static DispatcherQueue main = null!;
@@ -260,9 +262,11 @@ static unsafe class Keys
         }
         alone = false;
         if (key == taken) return true; // still held
-        if (held == 0 || key is not (VK_A or VK_N or VK_K or VK_P) || Down(VK_CONTROL) || Down(VK_SHIFT) || Down(VK_MENU)) return false; // quick settings, notifications, cast, project
+        var number = key is >= VK_0 and <= VK_9 ? Number : null;
+        if (held == 0 || number == null && key is not (VK_A or VK_N or VK_K or VK_P) || Down(VK_CONTROL) || Down(VK_SHIFT) || Down(VK_MENU)) return false; // quick settings, notifications, cast, project
         taken = key;
         App.Press(VK_NONAME); // or Windows would open Start when the Windows key comes up
+        if (number != null) return main.TryEnqueue(() => number(key == VK_0 ? 9 : key - VK_1));
         main.TryEnqueue(() => Panels.FromTop(0, () => Shortcut(key)));
         return true;
     }

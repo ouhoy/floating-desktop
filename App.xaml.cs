@@ -74,7 +74,7 @@ public partial class App : Application
 
     void OnEvent(HWINEVENTHOOK hook, uint what, HWND window, int part, int child, uint thread, uint time)
     {
-        if (part == 0 && child == 0 && !window.IsNull) soon!.Start();
+        if (part == 0 && child == 0 && !window.IsNull && !soon!.IsRunning) soon.Start();
     }
 
     /// Reads the real taskbar again and shows what changed.

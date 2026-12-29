@@ -93,7 +93,7 @@ partial class Preview : Overlay
 
     public async void Open(Subject on)
     {
-        string now = on.App + on.Name + string.Join("|", on.Windows.Select(window => $"{(nint)window} {Apps.Title(window)}"));
+        string now = on.App + on.Name + on.Centre + string.Join("|", on.Windows.Select(window => $"{(nint)window} {Apps.Title(window)}"));
         if (now == drawn && For?.Owner == on.Owner) return;
         bool fresh = For == null;
         (For, drawn) = (on, now);

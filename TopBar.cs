@@ -53,6 +53,7 @@ partial class TopBar : Bar
         right.ActualThemeChanged += (_, _) => ShowTray();
         // The words end 12 from the edge of the screen, exactly above the dock's edge.
         root = new Grid { Padding = new Thickness(Dock.Gap - Space, 0, Dock.Gap - Space, 0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), Children = { weather, right } };
+        root.RightTapped += (_, e) => Menu(root, e.GetPosition(root));
         Content = root;
         Typography.SetNumeralAlignment(clock, FontNumeralAlignment.Tabular); // or the icons would move a little every time the minute changes
         Tick();

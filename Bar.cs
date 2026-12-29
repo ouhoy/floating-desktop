@@ -4,11 +4,14 @@ using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Dwm;
 using Windows.Win32.Graphics.Gdi;
+using Windows.Win32.UI.Input.KeyboardAndMouse;
 using Windows.Win32.UI.Shell;
 using Windows.Win32.UI.WindowsAndMessaging;
 
@@ -143,6 +146,27 @@ abstract unsafe class Bar : Overlay
     }
 
     protected virtual void OnPlaced(RECT where) { }
+
+    /// A right-click on an empty part.
+    protected void Menu(FrameworkElement on, Windows.Foundation.Point at)
+    {
+        MenuFlyoutItem Item(string text, string symbol, Action click)
+        {
+            var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = symbol } };
+            item.Click += (_, _) => click();
+            return item;
+        }
+        var menu = new MenuFlyout { Placement = edge == PInvoke.ABE_TOP ? FlyoutPlacementMode.Bottom : FlyoutPlacementMode.Top };
+        menu.Items.Add(Item("Task Manager", "\uE9D9", () => App.Press(VIRTUAL_KEY.VK_CONTROL, VIRTUAL_KEY.VK_SHIFT, VIRTUAL_KEY.VK_ESCAPE)));
+        menu.Items.Add(Item("Taskbar settings", "\uE713", () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:taskbar"))));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(Item("Quit and bring back the taskbar", "\uE7E8", () => App.Current.Quit()));
+        var user = PInvoke.GetForegroundWindow();
+        menu.Closed += (_, _) => { PInvoke.SetForegroundWindow(user); MayTakeFocus = false; };
+        MayTakeFocus = true;
+        PInvoke.SetForegroundWindow(Handle); // Windows only closes a menu on an outside click if its owner is in front
+        menu.ShowAt(on, new FlyoutShowOptions { Position = new(at.X, edge == PInvoke.ABE_TOP ? on.ActualHeight : Math.Min(at.Y, 8)) });
+    }
 
     /// The user chose another display scale and this window still has the old one. Windows is late to tell windows about it or doesn't at all, but the taskbar always has the new scale at once.
     public bool HasOldScale => PInvoke.GetDpiForWindow(Taskbar.Window) is var now && now != 0 && now != firstDpi && now != PInvoke.GetDpiForWindow(Handle);

@@ -23,6 +23,7 @@ DwmUpdateThumbnailProperties
 DwmQueryThumbnailSourceSize
 DWM_TNP_*
 CreateRectRgn
+SetWindowRgn
 SetWindowPos
 ShowWindow
 IsIconic

@@ -71,6 +71,7 @@ static class Program
             (Apps.Key(@"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\winver.exe") == Path.Combine(Environment.SystemDirectory, "winver.exe").ToLowerInvariant(), "known folder"),
             (Apps.Key("MSEdge") == "msedge", "app id"),
             (Dimmed(200, 100, 0, 128) is [100, 50, 0, 128] && Dimmed(100, 50, 0, 128) is [100, 50, 0, 128] && Dimmed(9, 8, 7, 0) is [9, 8, 7, 255], "icon edges"),
+            (Dock.Ordered(null, ["a", "b"]) is ["a", "b"] && Dock.Ordered(["x", "a", "y", "z", "b"], ["b", "c", "a"]) is ["x", "b", "c", "a", "y", "z"], "order of the icons"),
         ];
         static byte[] Dimmed(params byte[] pixel) { Apps.Premultiply(pixel); return pixel; }
         var wrong = checks.Where(check => !check.Right).Select(check => check.What).ToList();
