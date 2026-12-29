@@ -38,6 +38,8 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs start)
     {
         Directory.CreateDirectory(Program.Folder);
+        var main = DispatcherQueue.GetForCurrentThread();
+        Tray.Start(() => main.TryEnqueue(() => top?.ShowTray()));
         Panels.Start();
         preview = new Preview();
         top = new TopBar(preview);
@@ -104,16 +106,18 @@ public partial class App : Application
         top!.Release();
         dock!.Release();
         Taskbar.Show();
+        Taskbar.Edge = Program.Edge;
         Environment.Exit(0); // Exit() leaves the program running without windows
     }
 
     /// Presses keys as if on the keyboard, all down and then all up again.
-    internal static void Press(params VIRTUAL_KEY[] keys)
-    {
-        INPUT Key(VIRTUAL_KEY key, KEYBD_EVENT_FLAGS flags) => new() { type = INPUT_TYPE.INPUT_KEYBOARD, Anonymous = { ki = { wVk = key, dwFlags = flags } } };
-        INPUT[] inputs = [.. keys.Select(key => Key(key, 0)), .. keys.Reverse().Select(key => Key(key, KEYBD_EVENT_FLAGS.KEYEVENTF_KEYUP))];
-        PInvoke.SendInput(inputs, System.Runtime.CompilerServices.Unsafe.SizeOf<INPUT>());
-    }
+    internal static void Press(params VIRTUAL_KEY[] keys) => Send([.. keys.Select(key => Key(key, 0)), .. keys.Reverse().Select(key => Key(key, KEYBD_EVENT_FLAGS.KEYEVENTF_KEYUP))]);
+
+    internal static void Release(VIRTUAL_KEY key) => Send(Key(key, KEYBD_EVENT_FLAGS.KEYEVENTF_KEYUP));
+
+    static INPUT Key(VIRTUAL_KEY key, KEYBD_EVENT_FLAGS flags) => new() { type = INPUT_TYPE.INPUT_KEYBOARD, Anonymous = { ki = { wVk = key, dwFlags = flags, dwExtraInfo = Keys.Ours } } };
+
+    static void Send(params INPUT[] inputs) => PInvoke.SendInput(inputs, System.Runtime.CompilerServices.Unsafe.SizeOf<INPUT>());
 }
 
 static class Fonts
@@ -134,6 +138,12 @@ static class Fonts
         }
         catch (Exception problem) when (problem is IOException or UnauthorizedAccessException) { return null; } // an older Windows, with its battery in the normal icon font
     }
+
+    /// Wi-Fi, volume and battery are wide and low. Everything else fills a square, and looks bigger next to them unless it is drawn a little smaller.
+    public static bool IsLow(string text) => IsBattery(text) || text.Length == 1 && text[0] is '\uE701' or >= '\uE871' and <= '\uE874' or >= '\uEC3B' and <= '\uEC3F' or >= '\uE992' and <= '\uE995' or '\uEBC5' or '\uE74F';
+
+    /// Microphone, location or both: an app is using them right now.
+    public static bool IsPrivacy(string text) => text.Length == 1 && "\uE361\uE720\uEC71\uE37A\uE81D\uF47F".Contains(text[0]);
 
     public static bool IsBattery(string text) => text.Length == 1 && text[0] is '\uE317' or '\uEB1A' or '\uF1E8' or >= '\uF849' and <= '\uF851' or >= '\uF8D0' and <= '\uF8EC';
 }

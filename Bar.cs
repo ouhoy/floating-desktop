@@ -28,6 +28,14 @@ abstract unsafe class Overlay : Window
     /// The middle of something in the window, in pixels from the left edge of the screen.
     protected int CentreOf(FrameworkElement part) => AppWindow.Position.X + (int)Math.Round(part.TransformToVisual(null).TransformPoint(new(part.ActualWidth / 2, 0)).X * Scale);
 
+    protected RECT PlaceOf(FrameworkElement part)
+    {
+        var all = part.TransformToVisual(null).TransformBounds(new(0, 0, part.ActualWidth, part.ActualHeight));
+        int X(double x) => AppWindow.Position.X + (int)Math.Round(x * Scale);
+        int Y(double y) => AppWindow.Position.Y + (int)Math.Round(y * Scale);
+        return new(X(all.Left), Y(all.Top), X(all.Right), Y(all.Bottom));
+    }
+
     public double Scale => PInvoke.GetDpiForWindow(Handle) / 96.0;
     protected static int ScreenWidth => PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSCREEN);
     protected static int ScreenHeight => PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CYSCREEN);

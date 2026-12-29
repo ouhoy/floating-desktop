@@ -66,6 +66,7 @@
             </Style>
 
             <Style x:Key="QuietText" TargetType="TextBlock"><Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" /></Style>
+            <Style x:Key="Badge" TargetType="Border"><Setter Property="Background" Value="{ThemeResource TextFillColorPrimaryBrush}" /></Style>
             <Style x:Key="GoodText" TargetType="TextBlock"><Setter Property="Foreground" Value="{ThemeResource SystemFillColorSuccessBrush}" /></Style>
             <Style x:Key="CautionText" TargetType="TextBlock"><Setter Property="Foreground" Value="{ThemeResource SystemFillColorCautionBrush}" /></Style>
             <Style x:Key="CriticalText" TargetType="TextBlock"><Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" /></Style>

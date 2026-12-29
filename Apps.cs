@@ -163,7 +163,7 @@ static class Apps
         var decoder = await BitmapDecoder.CreateAsync(stream);
         var size = new BitmapTransform { ScaledWidth = (uint)pixels, ScaledHeight = (uint)pixels, InterpolationMode = BitmapInterpolationMode.Fant };
         var data = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, size, ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
-        return Picture(data.DetachPixelData(), pixels);
+        return Picture(data.DetachPixelData(), pixels, pixels);
     }
 
     static unsafe ImageSource? Drawn(IShellItem2 item, int pixels)
@@ -178,7 +178,7 @@ static class Apps
         PInvoke.ReleaseDC(default, screen);
         PInvoke.DeleteObject(bitmap);
         Premultiply(bits);
-        return Picture(bits, pixels);
+        return Picture(bits, pixels, pixels);
     }
 
     /// Windows gives icons with their full colours at see-through edges, and WinUI expects them dimmed. Without this every icon gets a bright, rough outline.
@@ -195,9 +195,9 @@ static class Apps
             else if (!solid && !dimmed) bits[i] = (byte)((bits[i] * bits[i | 3] + 127) / 255);
     }
 
-    static WriteableBitmap Picture(byte[] bits, int pixels)
+    public static WriteableBitmap Picture(byte[] bits, int width, int height)
     {
-        var picture = new WriteableBitmap(pixels, pixels);
+        var picture = new WriteableBitmap(width, height);
         bits.CopyTo(picture.PixelBuffer);
         picture.Invalidate();
         return picture;

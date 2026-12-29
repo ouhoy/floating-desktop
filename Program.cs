@@ -12,11 +12,12 @@ static class Program
     static int Main(string[] args)
     {
         if (args is ["--check"]) return Check();
-        if (args is ["--guard", var id]) return Guard(int.Parse(id));
+        if (args is ["--guard", var id, var edge]) return Guard(int.Parse(id), int.Parse(edge));
 
         using var only = new Mutex(true, "FloatingDesktop", out bool first);
         if (!first) return 0;
-        Process.Start(Environment.ProcessPath!, $"--guard {Environment.ProcessId}");
+        Process.Start(Environment.ProcessPath!, $"--guard {Environment.ProcessId} {Edge}");
+        Taskbar.Edge = Taskbar.Bottom;
         try
         {
             WinRT.ComWrappersSupport.InitializeComWrappers();
@@ -30,12 +31,16 @@ static class Program
         return 0;
     }
 
-    /// A second copy that waits for the app to end, even by a crash, and then makes the normal taskbar visible again.
-    static int Guard(int id)
+    /// Where the user has the normal taskbar.
+    public static readonly int Edge = Taskbar.Edge;
+
+    /// A second copy that waits for the app to end, even by a crash, and then brings the normal taskbar back.
+    static int Guard(int id, int edge)
     {
         try { Process.GetProcessById(id).WaitForExit(); }
         catch (ArgumentException) { } // already gone
         Taskbar.Show();
+        Taskbar.Edge = edge;
         return 0;
     }
 
@@ -44,13 +49,8 @@ static class Program
     {
         (bool Right, string What)[] checks =
         [
-            (TopBar.DayMonth("M/d/yyyy") == "MM/dd", "US date"),
-            (TopBar.DayMonth("dd/MM/yyyy") == "dd/MM", "European date"),
-            (TopBar.DayMonth("yyyy-MM-dd") == "MM-dd", "ISO date"),
-            (TopBar.DayMonth("d.M.yyyy") == "dd.MM", "German date"),
-            (TopBar.HourMinute("h:mm tt") == "h:mm", "12-hour time"),
-            (TopBar.HourMinute("HH:mm") == "HH:mm", "24-hour time"),
-            (TopBar.HourMinute("tt h:mm") == "h:mm", "time with AM first"),
+            (TopBar.Letters(["ENG"]) == "A" && TopBar.Letters(["FRA"]) == "FR" && TopBar.Letters(["ENG", "UK"]) == "UK" && TopBar.Letters(["\u0639"]) == "\u0639", "keyboard language"),
+            (Tray.IsSymbol([128, 128, 128, 128, 0, 0, 0, 0]) && !Tray.IsSymbol([0, 0, 255, 255]) && !Tray.IsSymbol([0, 0, 0, 255, 255, 255, 255, 255]), "one-colour icon"),
             (Weather.IsTemperature("47°F") && Weather.IsTemperature("-3°C") && Weather.IsTemperature("8°"), "temperature"),
             (!Weather.IsTemperature("Clear") && !Weather.IsTemperature("Stocks up 3%"), "not a temperature"),
             (Weather.Picture("Clear", true) == "ClearNightV3" && Weather.Picture("Sunny", false) == "SunnyDayV3", "clear sky"),

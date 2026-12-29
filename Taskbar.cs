@@ -1,3 +1,4 @@
+using Microsoft.Win32;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.Accessibility;
@@ -10,7 +11,14 @@ namespace FloatingDesktop;
 static class Taskbar
 {
     // ponytail: main screen only; other screens keep their own taskbar until the dock supports them.
-    public static HWND Window => PInvoke.FindWindow("Shell_TrayWnd", null);
+    public static HWND Window
+    {
+        get
+        {
+            var window = PInvoke.FindWindow("Shell_TrayWnd", null);
+            return window == Tray.Window ? PInvoke.FindWindowEx(default, window, "Shell_TrayWnd", null) : window;
+        }
+    }
 
     public record AppButton(string Id, string Name);
     /// One of the icons near the clock. Most are drawn with one or two characters of an icon font, on top of each other.
@@ -33,6 +41,34 @@ static class Taskbar
     {
         var window = Window;
         PInvoke.SetWindowLong(window, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, PInvoke.GetWindowLong(window, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE) & ~SeeThrough);
+    }
+
+    public const int Top = 1, Bottom = 3;
+
+    /// The edge of the screen it is on, which is Windows' own setting "Taskbar position".
+    public static int Edge
+    {
+        get => Registry.GetValue(Settings, "TaskbarLocation", Bottom) as int? ?? Bottom;
+        set => Registry.SetValue(Settings, "TaskbarLocation", value);
+    }
+    const string Settings = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+
+    public static bool AtTop => PInvoke.GetWindowRect(Window, out RECT place) && place.top <= 0 && place.Height < PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CYSCREEN) / 2;
+
+    static bool stuck; // an older Windows, without that setting
+
+    /// Takes a few hundredths of a second.
+    public static async Task MoveTo(int edge)
+    {
+        if (stuck) return;
+        Edge = edge;
+        for (int i = 0; i < 100; i++)
+        {
+            if (AtTop == (edge == Top)) { Tray.GoInFront(); return; }
+            await Task.Delay(5);
+        }
+        stuck = true;
+        Edge = Bottom;
     }
 
     static readonly Lazy<IUIAutomation> automation = new(() => (IUIAutomation)new CUIAutomation8());
@@ -89,22 +125,6 @@ static class Taskbar
     {
         var range = ((IUIAutomationTextPattern)text.GetCurrentPattern(UIA_PATTERN_ID.UIA_TextPatternId)).DocumentRange;
         return range.GetAttributeValue(UIA_TEXTATTRIBUTE_ID.UIA_ForegroundColorAttributeId) is int bgr ? (uint)((bgr & 0xFF) << 16 | bgr & 0xFF00 | bgr >> 16 & 0xFF) : null;
-    }
-
-    /// How much of a panel's window, from the bottom up, is really used.
-    public static int? PanelHeight(HWND window)
-    {
-        try
-        {
-            var root = automation.Value.ElementFromHandle(window);
-            RECT all = root.CurrentBoundingRectangle;
-            int top = all.bottom;
-            foreach (string part in new[] { "ControlCenterRegion", "MediaTransportControls", "NotificationCenterGrid", "CalendarCenterGrid" })
-                if (root.FindFirst(TreeScope.TreeScope_Descendants, automation.Value.CreatePropertyCondition(UIA_PROPERTY_ID.UIA_AutomationIdPropertyId, part)) is { } found
-                    && found.CurrentBoundingRectangle is { Height: > 40 } place) top = Math.Min(top, place.top);
-            return top < all.bottom ? all.bottom - top : null;
-        }
-        catch (System.Runtime.InteropServices.COMException) { return null; }
     }
 
     static IUIAutomationElement? Find(UIA_PROPERTY_ID property, string value) =>
