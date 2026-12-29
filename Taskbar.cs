@@ -110,7 +110,7 @@ static class Taskbar
     static IUIAutomationElement? Find(UIA_PROPERTY_ID property, string value) =>
         automation.Value.ElementFromHandle(Window).FindFirst(TreeScope.TreeScope_Descendants, automation.Value.CreatePropertyCondition(property, value));
 
-    /// Does what a click on the taskbar button would do.
+    /// Does what a click on a status icon would do.
     public static Task Press(string name) => Ask(name, element => ((IUIAutomationInvokePattern)element.GetCurrentPattern(UIA_PATTERN_ID.UIA_InvokePatternId)).Invoke());
 
     /// Opens the button's own right-click menu. Panels then moves it next to the icon that was clicked.

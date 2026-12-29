@@ -19,6 +19,12 @@ abstract unsafe class Overlay : Window
     public readonly HWND Handle;
     readonly SUBCLASSPROC onMessage;
 
+    /// Like the taskbar, these windows must leave the focus with the app the user is in, and WinUI's buttons take it on every click. Only a menu of our own needs it.
+    public static bool MayTakeFocus;
+    static readonly HOOKPROC filter = (code, w, l) =>
+        !MayTakeFocus && (uint)code is PInvoke.HCBT_ACTIVATE or PInvoke.HCBT_SETFOCUS && PInvoke.GetWindowThreadProcessId(new HWND((nint)w.Value), null) == PInvoke.GetCurrentThreadId() ? new LRESULT(1) : PInvoke.CallNextHookEx(default, code, w, l);
+    static SafeHandle? filtering;
+
     /// The middle of something in the window, in pixels from the left edge of the screen.
     protected int CentreOf(FrameworkElement part) => AppWindow.Position.X + (int)Math.Round(part.TransformToVisual(null).TransformPoint(new(part.ActualWidth / 2, 0)).X * Scale);
 
@@ -28,6 +34,7 @@ abstract unsafe class Overlay : Window
 
     protected Overlay(string title)
     {
+        filtering ??= PInvoke.SetWindowsHookEx(WINDOWS_HOOK_ID.WH_CBT, filter, null, PInvoke.GetCurrentThreadId());
         Title = title;
         SystemBackdrop = new ClearBackdrop();
         Handle = new((void*)WinRT.Interop.WindowNative.GetWindowHandle(this));
@@ -61,7 +68,6 @@ abstract unsafe class Overlay : Window
 
     protected virtual nint? OnMessage(uint message, WPARAM w, LPARAM l)
     {
-        if (message == PInvoke.WM_MOUSEACTIVATE) return (nint)PInvoke.MA_NOACTIVATE;
         if (message == PInvoke.WM_NCCALCSIZE) return 0; // the window has no frame, only content
         if (message != PInvoke.WM_ERASEBKGND) return null;
         PInvoke.GetClientRect(Handle, out RECT all);

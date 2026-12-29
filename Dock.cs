@@ -158,7 +158,7 @@ partial class Dock : Bar
             Panels.Expect(CentreOf(button), below: false);
             _ = Taskbar.Menu("Appid: " + button.Id);
         };
-        button.PointerPressed += (_, e) => { if (e.GetCurrentPoint(button).Properties.IsMiddleButtonPressed) Apps.Launch(button.Id); }; // one more window, like on the taskbar
+        button.PointerPressed += (_, e) => { if (e.GetCurrentPoint(button).Properties.IsMiddleButtonPressed) _ = Apps.Launch(button.Id); }; // one more window, like on the taskbar
         return button;
     }
 
@@ -173,7 +173,7 @@ partial class Dock : Bar
     {
         if (button.Windows.Count > 1) { preview.Open(new(button, AutomationProperties.GetName(button), button.Windows, button.Id, CentreOf(button), Below: false)); return; }
         preview.Close();
-        if (button.Windows.Count == 0) { button.Bounce(-1); _ = Taskbar.Press("Appid: " + button.Id); }
+        if (button.Windows.Count == 0) { button.Bounce(-1); _ = Apps.Launch(button.Id); }
         else if (button.IsFront) { button.Bounce(1); PInvoke.ShowWindow(button.Windows[0], SHOW_WINDOW_CMD.SW_MINIMIZE); }
         else { button.Bounce(-1); Apps.Activate(button.Windows[0]); }
     }
@@ -191,6 +191,9 @@ partial class Dock : Bar
         menu.Items.Add(Item("Taskbar settings", "\uE713", () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:taskbar"))));
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(Item("Quit and bring back the taskbar", "\uE7E8", App.Current.Quit));
+        var user = PInvoke.GetForegroundWindow();
+        menu.Closed += (_, _) => { PInvoke.SetForegroundWindow(user); MayTakeFocus = false; };
+        MayTakeFocus = true;
         PInvoke.SetForegroundWindow(Handle); // Windows only closes a menu on an outside click if its owner is in front
         menu.ShowAt(root, new FlyoutShowOptions { Position = new(at.X, Math.Min(at.Y, 8)) });
     }

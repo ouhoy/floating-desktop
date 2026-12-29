@@ -217,9 +217,11 @@ static class Apps
         return window;
     }
 
-    public static void Launch(string id)
+    /// Starts the app like the Start menu does. A program that isn't in the Start menu is started from its file.
+    public static Task Launch(string id) => Task.Run(() =>
     {
-        try { Process.Start(new ProcessStartInfo("explorer.exe", Path.IsPathRooted(id) ? $"\"{id}\"" : $"\"shell:AppsFolder\\{id}\"")); }
-        catch (System.ComponentModel.Win32Exception) { } // the program is gone
-    }
+        foreach (string target in Path.IsPathRooted(id) ? new[] { id } : [@"shell:AppsFolder\" + id, Key(id)])
+            try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); return; }
+            catch (System.ComponentModel.Win32Exception) { } // not there, or the user said no
+    });
 }
