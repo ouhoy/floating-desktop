@@ -65,7 +65,11 @@ static class Panels
     }
 
     /// The mouse is on something that opens from the taskbar's own window: with the taskbar in place already, a click doesn't have to wait for it.
-    public static void Prepare() { if (!AnyOpen()) FromTop(0, () => { }); }
+    public static void Prepare()
+    {
+        PInvoke.GetCursorPos(out var mouse); // a button can take a moment to notice that the mouse is gone
+        if (mouse.Y < BarBottom && Environment.TickCount64 - asked > 500 && !AnyOpen()) FromTop(0, () => { });
+    }
 
     /// Opens something that belongs above the dock.
     public static async void FromBottom(int x, Action open, bool byTaskbar = false)

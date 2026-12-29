@@ -248,7 +248,8 @@ partial class TopBar : Bar
         var colour = Wallpaper(ScreenWidth - side, side);
         right.RequestedTheme = Theme(colour, right.RequestedTheme);
         double dim = right.RequestedTheme == ElementTheme.Light ? 1 : Math.Min(1, 0.35 / Math.Max(0.01, Brightness(colour))); // easy to read on the white plate
-        cutOut.Color = Windows.UI.Color.FromArgb(255, (byte)(colour.R * dim), (byte)(colour.G * dim), (byte)(colour.B * dim));
+        var letters = Windows.UI.Color.FromArgb(255, (byte)(colour.R * dim), (byte)(colour.G * dim), (byte)(colour.B * dim));
+        if (Math.Abs(letters.R - cutOut.Color.R) + Math.Abs(letters.G - cutOut.Color.G) + Math.Abs(letters.B - cutOut.Color.B) > 30) cutOut.Color = letters; // a mouse on the bar changes the average a little
     }
 
     static double Brightness(Windows.UI.Color colour) => (0.299 * colour.R + 0.587 * colour.G + 0.114 * colour.B) / 255;
