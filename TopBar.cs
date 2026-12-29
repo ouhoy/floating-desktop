@@ -18,6 +18,7 @@ partial class TopBar : Bar
     const double Height = 44;
 
     readonly Grid root;
+    readonly Preview preview;
     readonly Button weather, chevron, language, status, time, bell;
     readonly StackPanel right, icons = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     readonly Image picture = new() { Width = 24, Height = 24 };
@@ -26,8 +27,9 @@ partial class TopBar : Bar
     string chevronName = "", keyboardName = "";
     int ticks;
 
-    public TopBar() : base("Top bar", PInvoke.ABE_TOP, Height)
+    public TopBar(Preview preview) : base("Top bar", PInvoke.ABE_TOP, Height)
     {
+        this.preview = preview;
         degrees.Margin = new Thickness(10, 0, 8, 0);
         weather = Part("Weather", new StackPanel { Orientation = Orientation.Horizontal, Children = { picture, degrees, sky } }, () => App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_W));
         weather.HorizontalAlignment = HorizontalAlignment.Left;
@@ -56,16 +58,16 @@ partial class TopBar : Bar
         HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsTextScaleFactorEnabled = false,
     };
 
-    static Button Part(string name, FrameworkElement content, Action click)
+    Button Part(string name, FrameworkElement content, Action click)
     {
         // The plate behind a button is the button's own background, so the content brings the space around it.
         var button = new Button { Content = new Border { Padding = new Thickness(8, 0, 8, 0), Child = content }, Height = 36, CornerRadius = new CornerRadius(4), Style = (Style)App.Current.Resources["TaskbarButton"] };
         AutomationProperties.SetName(button, name);
-        button.Click += (_, _) => click();
+        button.Click += (_, _) => { preview.Close(); click(); };
+        button.PointerEntered += (_, _) => { if (button != status) preview.Hover(new(button, button.Tag as string ?? name, [], "", CentreOf(button), Below: true)); };
+        button.PointerExited += (_, _) => preview.Leave();
         return button;
     }
-
-    int CentreOf(FrameworkElement button) => (int)Math.Round(button.TransformToVisual(null).TransformPoint(new(button.ActualWidth / 2, 0)).X * Scale);
 
     protected override void OnPlaced(RECT where) => Panels.BarBottom = where.bottom;
 
@@ -75,6 +77,7 @@ partial class TopBar : Bar
         var (date, hour) = (DayMonth(culture.DateTimeFormat.ShortDatePattern), HourMinute(culture.DateTimeFormat.ShortTimePattern));
         string text = DateTime.Now.ToString($"ddd {date}'   '{hour}", culture);
         if (clock.Text != text) clock.Text = text;
+        time.Tag = DateTime.Now.ToString("D", culture);
         if (ticks++ % 20 == 1) OnWallpaper();
     }
 
@@ -105,7 +108,8 @@ partial class TopBar : Bar
         shownIcons = now;
         icons.Children.Clear();
         foreach (var icon in shown) icons.Children.Add(Draw(icon));
-        ToolTipService.SetToolTip(status, string.Join("\n\n", shown.Select(icon => icon.Name)));
+        foreach (var (cell, icon) in icons.Children.Cast<Grid>().Zip(shown)) // each icon has its own label, as on the taskbar
+            cell.PointerEntered += (_, _) => preview.Hover(new(cell, icon.Name[(icon.Name.IndexOf(' ') + 1)..], [], "", CentreOf(cell), Below: true)); // without the leading "Network", "Volume" or "Power"
     }
 
     static void Show(Button button, Taskbar.StatusIcon? icon, ref string name)
@@ -113,13 +117,13 @@ partial class TopBar : Bar
         button.Visibility = icon == null ? Visibility.Collapsed : Visibility.Visible;
         if (icon == null || icon.Name == name) return;
         name = icon.Name;
-        ToolTipService.SetToolTip(button, name);
+        button.Tag = name;
     }
 
     /// Two characters are drawn on top of each other: a faint full icon below the real level, or the battery's outline and its filling.
     static Grid Draw(Taskbar.StatusIcon icon)
     {
-        var cell = new Grid { Width = 28 };
+        var cell = new Grid { Width = 28, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
         foreach (string text in icon.Text) cell.Children.Add(Symbol(text));
         if (icon.Text.Length == 2)
         {

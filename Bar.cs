@@ -19,6 +19,9 @@ abstract unsafe class Overlay : Window
     public readonly HWND Handle;
     readonly SUBCLASSPROC onMessage;
 
+    /// The middle of something in the window, in pixels from the left edge of the screen.
+    protected int CentreOf(FrameworkElement part) => AppWindow.Position.X + (int)Math.Round(part.TransformToVisual(null).TransformPoint(new(part.ActualWidth / 2, 0)).X * Scale);
+
     public double Scale => PInvoke.GetDpiForWindow(Handle) / 96.0;
     protected static int ScreenWidth => PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSCREEN);
     protected static int ScreenHeight => PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CYSCREEN);
@@ -40,13 +43,18 @@ abstract unsafe class Overlay : Window
         PInvoke.SetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, (int)(style | WINDOW_EX_STYLE.WS_EX_NOACTIVATE | WINDOW_EX_STYLE.WS_EX_TOOLWINDOW));
         Set(DWMWINDOWATTRIBUTE.DWMWA_WINDOW_CORNER_PREFERENCE, 1); // square, or Windows would round and outline the invisible window
         Set(DWMWINDOWATTRIBUTE.DWMWA_BORDER_COLOR, 0xFFFFFFFE); // none
-        var empty = PInvoke.CreateRectRgn(-2, -2, -1, -1);
-        PInvoke.DwmEnableBlurBehindWindow(Handle, new DWM_BLURBEHIND { dwFlags = 3, fEnable = true, hRgnBlur = empty }); // makes black see-through
-        PInvoke.DeleteObject(empty);
+        BlackIsClear(Handle);
 
         onMessage = (window, message, w, l, _, _) => OnMessage(message, w, l) is { } answer ? new LRESULT(answer) : PInvoke.DefSubclassProc(window, message, w, l);
         PInvoke.SetWindowSubclass(Handle, onMessage, 1, 0);
         PInvoke.SetWindowPos(Handle, default, 0, 0, 0, 0, SET_WINDOW_POS_FLAGS.SWP_FRAMECHANGED | SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+    }
+
+    protected static void BlackIsClear(HWND window)
+    {
+        var empty = PInvoke.CreateRectRgn(-2, -2, -1, -1);
+        PInvoke.DwmEnableBlurBehindWindow(window, new DWM_BLURBEHIND { dwFlags = 3, fEnable = true, hRgnBlur = empty });
+        PInvoke.DeleteObject(empty);
     }
 
     void Set(DWMWINDOWATTRIBUTE what, uint value) => PInvoke.DwmSetWindowAttribute(Handle, what, &value, 4);

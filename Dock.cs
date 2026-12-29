@@ -25,15 +25,17 @@ partial class Dock : Bar
     readonly TaskbarAcrylic acrylic = new();
     readonly DockButton start = new("Start"), taskView = new("Task view");
     readonly Dictionary<string, DockButton> apps = [];
-    readonly Preview preview = new();
+    readonly Preview preview;
     List<Taskbar.AppButton> pinned = [];
     bool light = true;
 
-    public Dock() : base("Dock", PInvoke.ABE_BOTTOM, Size + Gap + 8)
+    public Dock(Preview preview) : base("Dock", PInvoke.ABE_BOTTOM, Size + Gap + 8)
     {
+        this.preview = preview;
         icons.ChildrenTransitions = [new AddDeleteThemeTransition(), new RepositionThemeTransition { IsStaggeringEnabled = false }];
         icons.Children.Add(start);
         icons.Children.Add(taskView);
+        foreach (var button in new[] { start, taskView }) Watch(button);
         start.Click += (_, _) => { preview.Close(); App.Press(VIRTUAL_KEY.VK_LWIN); };
         start.RightTapped += (_, e) => { e.Handled = true; preview.Close(); App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_X); };
         taskView.Click += (_, _) => { preview.Close(); App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_TAB); };
@@ -66,7 +68,6 @@ partial class Dock : Bar
         light = value;
         root.RequestedTheme = value ? ElementTheme.Light : ElementTheme.Dark;
         acrylic.Light = value;
-        preview.SetLight(value);
         Pictures();
     }
 
@@ -108,7 +109,7 @@ partial class Dock : Bar
         foreach (string key in apps.Keys.Except(order.Select(app => app.Key)).ToList())
         {
             icons.Children.Remove(apps[key]);
-            if (preview.For == apps[key]) preview.Close();
+            if (preview.For?.Owner == apps[key]) preview.Close();
             apps.Remove(key);
         }
 
@@ -130,15 +131,14 @@ partial class Dock : Bar
             if (at >= 0) icons.Children.RemoveAt(at);
             icons.Children.Insert(i + 2, button);
         }
-        if (preview.For is { } shown) preview.Open(shown);
+        if (preview.For is { Owner: DockButton owner } shown) preview.Open(shown with { Windows = owner.Windows });
     }
 
     DockButton NewButton(string id)
     {
         var button = new DockButton(Apps.Name(id)) { Id = id };
         button.Click += (_, _) => Click(button);
-        button.PointerEntered += (_, _) => preview.Hover(button);
-        button.PointerExited += (_, _) => preview.Leave();
+        Watch(button);
         button.RightTapped += (_, e) =>
         {
             e.Handled = true;
@@ -150,12 +150,16 @@ partial class Dock : Bar
         return button;
     }
 
-    /// In pixels from the left edge of the screen.
-    public int CentreOf(FrameworkElement button) => (int)Math.Round(button.TransformToVisual(null).TransformPoint(new(button.ActualWidth / 2, 0)).X * Scale);
+    /// Its name or its windows appear above it while the mouse is there.
+    void Watch(DockButton button)
+    {
+        button.PointerEntered += (_, _) => preview.Hover(new(button, AutomationProperties.GetName(button), button.Windows, button.Id, CentreOf(button), Below: false));
+        button.PointerExited += (_, _) => preview.Leave();
+    }
 
     void Click(DockButton button)
     {
-        if (button.Windows.Count > 1) { preview.Open(button); return; }
+        if (button.Windows.Count > 1) { preview.Open(new(button, AutomationProperties.GetName(button), button.Windows, button.Id, CentreOf(button), Below: false)); return; }
         preview.Close();
         if (button.Windows.Count == 0) { button.Bounce(-1); _ = Taskbar.Press("Appid: " + button.Id); }
         else if (button.IsFront) { button.Bounce(1); PInvoke.ShowWindow(button.Windows[0], SHOW_WINDOW_CMD.SW_MINIMIZE); }
@@ -202,7 +206,6 @@ partial class DockButton : Button
         Padding = new Thickness((CellWidth - 52) / 2, 6, (CellWidth - 52) / 2, 6);
         Content = new Grid { Children = { picture, mark } };
         AutomationProperties.SetName(this, name);
-        ToolTipService.SetToolTip(this, new ToolTip { Content = name, Placement = PlacementMode.Top, VerticalOffset = 8 });
         mark.Style = (Style)App.Current.Resources["OpenMark"];
 
         visual = ElementCompositionPreview.GetElementVisual(picture);
@@ -238,7 +241,7 @@ partial class DockButton : Button
         visual.StartAnimation("Translation.Y", jump);
     }
 
-    public void Draw(DataTemplate drawing) { picture.ContentTemplate = drawing; picture.Content = this.Id + "."; }
+    public void Draw(DataTemplate drawing) => picture.Content = drawing.LoadContent();
     public void Draw(ImageSource source) => picture.Content = new Image { Source = source, Width = PictureSize, Height = PictureSize };
 
     public void SetWindows(List<HWND> windows, HWND front)
@@ -252,6 +255,5 @@ partial class DockButton : Button
         Storyboard.SetTarget(grow, mark);
         Storyboard.SetTargetProperty(grow, "Width");
         new Storyboard { Children = { grow } }.Begin();
-        ToolTipService.SetToolTip(this, windows.Count > 0 ? null : new ToolTip { Content = AutomationProperties.GetName(this), Placement = PlacementMode.Top, VerticalOffset = 8 }); // open apps show a preview instead
     }
 }

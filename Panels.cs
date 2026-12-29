@@ -53,12 +53,14 @@ static class Panels
         Place(window, kind, process);
     }
 
-    static void Place(HWND window, string kind, uint process)
+    static unsafe void Place(HWND window, string kind, uint process)
     {
         PInvoke.GetWindowRect(window, out RECT now);
         if (now.Width < 40 || now.Height < 40) return;
         PInvoke.GetWindowRect(Taskbar.Window, out RECT taskbar);
-        bool full = now.Height >= taskbar.top - 2; // as high as the free part of the screen: the panel is drawn inside it
+        RECT free;
+        PInvoke.SystemParametersInfo(SYSTEM_PARAMETERS_INFO_ACTION.SPI_GETWORKAREA, 0, &free, 0);
+        bool full = now.Height >= free.Height - 2; // as high as the free part of the screen: the panel is drawn inside it
         string program = Program(process);
 
         if (kind == "ControlCenterWindow" || (program == "ShellExperienceHost" && full)) Track(window, kind);

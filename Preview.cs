@@ -7,24 +7,28 @@ using Microsoft.UI.Xaml.Media.Animation;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Dwm;
+using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace FloatingDesktop;
 
 /// The live pictures of an app's windows that appear above its icon, like on the taskbar.
 partial class Preview : Overlay
 {
-    const double Gap = 12, MaxWidth = 220, MaxHeight = 110;
+    const double MaxWidth = 220, MaxHeight = 110;
 
     readonly TaskbarAcrylic acrylic = new();
-    readonly StackPanel cards = new() { Orientation = Orientation.Horizontal, Padding = new Thickness(4) };
+    readonly StackPanel cards = new() { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
     readonly Grid root;
     readonly DispatcherQueueTimer wait;
     readonly List<nint> pictures = [];
-    DockButton? next;
+    Subject? next;
     bool light = true, leaving;
     string drawn = "";
 
-    public DockButton? For { get; private set; }
+    /// What the mouse is on: its name, or the windows of an app that is open.
+    public record Subject(FrameworkElement Owner, string Name, List<HWND> Windows, string App, int Centre, bool Below);
+
+    public Subject? For { get; private set; }
 
     public Preview() : base("Window previews")
     {
@@ -53,14 +57,13 @@ partial class Preview : Overlay
         acrylic.Light = value;
     }
 
-    /// The mouse is on an icon: wait a moment, unless a preview is already open.
-    public void Hover(DockButton button)
+    /// The mouse is on something: wait a moment, unless a preview is already open.
+    public void Hover(Subject on)
     {
-        (next, leaving) = (button, false);
+        (next, leaving) = (on, false);
         wait.Stop();
-        if (button.Windows.Count == 0) { Close(); return; }
-        if (For != null) { Open(button); return; }
-        wait.Interval = TimeSpan.FromMilliseconds(400);
+        if (For != null) { Open(on); return; }
+        wait.Interval = TimeSpan.FromMilliseconds(on.Windows.Count > 0 ? 400 : 600);
         wait.Start();
     }
 
@@ -87,47 +90,53 @@ partial class Preview : Overlay
         pictures.Clear();
     }
 
-    public async void Open(DockButton button)
+    public async void Open(Subject on)
     {
-        if (button.Windows.Count == 0) { Close(); return; }
-        string now = button.Id + string.Join("|", button.Windows.Select(window => $"{(nint)window} {Apps.Title(window)}"));
-        if (now == drawn) return;
+        string now = on.App + on.Name + string.Join("|", on.Windows.Select(window => $"{(nint)window} {Apps.Title(window)}"));
+        if (now == drawn && For?.Owner == on.Owner) return;
         bool fresh = For == null;
-        (For, drawn) = (button, now);
-        Forget();
-        cards.Children.Clear();
+        (For, drawn) = (on, now);
 
         var frames = new List<(HWND Window, Border Frame)>();
-        var icon = await Apps.Icon(button.Id, (int)Math.Round(16 * Scale), light);
-        if (drawn != now) return; // moved on to another icon meanwhile
-        foreach (var window in button.Windows)
+        var content = new List<UIElement>();
+        bool list = on.Windows.Count * 170 > ScreenWidth / Scale; // too many for pictures: only their names, below each other
+        cards.Orientation = list ? Orientation.Vertical : Orientation.Horizontal;
+        if (on.Windows.Count == 0) content.Add(new TextBlock { Text = on.Name, FontFamily = Fonts.Text, FontSize = 12, Margin = new Thickness(5, 2, 5, 4) });
+        else
         {
-            var frame = new Border { HorizontalAlignment = HorizontalAlignment.Center };
-            frames.Add((window, frame));
-            var (width, height) = Fit(window);
-            (frame.Width, frame.Height) = (width, height);
-            cards.Children.Add(Card(window, frame, icon));
+            var icon = await Apps.Icon(on.App, (int)Math.Round(16 * Scale), light);
+            if (drawn != now) return; // moved on to another icon meanwhile
+            foreach (var window in on.Windows)
+            {
+                var (width, height) = list ? (MaxWidth, 0) : Fit(window);
+                var frame = new Border { HorizontalAlignment = HorizontalAlignment.Center, Width = width, Height = height };
+                frames.Add((window, frame));
+                content.Add(Card(window, frame, icon));
+            }
         }
+        Forget();
+        cards.Children.Clear();
+        foreach (var part in content) cards.Children.Add(part);
 
         double scale = Scale;
         cards.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
         var size = cards.DesiredSize;
         int w = (int)Math.Ceiling(size.Width * scale), h = (int)Math.Ceiling(size.Height * scale);
-        int centre = App.Current.CentreOf(button);
-        int x = Math.Clamp(centre - w / 2, (int)(Gap * scale), Math.Max((int)(Gap * scale), ScreenWidth - w - (int)(Gap * scale)));
-        AppWindow.MoveAndResize(new(x, Panels.DockTop - h - (int)(Gap * scale), w, h));
+        int gap = (int)((on.Windows.Count > 0 ? 12 : 6) * scale);
+        int x = Math.Clamp(on.Centre - w / 2, gap, Math.Max(gap, ScreenWidth - w - gap));
+        AppWindow.MoveAndResize(new(x, on.Below ? Panels.BarBottom : Panels.DockTop - h - gap, w, h));
         AppWindow.Show(false);
         root.UpdateLayout();
-        if (fresh)
-        {
-            var slide = new DoubleAnimation { From = 8, To = 0, Duration = TimeSpan.FromMilliseconds(167), EasingFunction = new CubicEase() };
-            var move = new TranslateTransform();
-            cards.RenderTransform = move;
-            Storyboard.SetTarget(slide, move);
-            Storyboard.SetTargetProperty(slide, "Y");
-            new Storyboard { Children = { slide } }.Begin();
-        }
-        foreach (var (window, frame) in frames) Paint(window, frame, scale);
+        if (fresh) FadeIn();
+        if (!list) foreach (var (window, frame) in frames) Paint(window, frame, scale);
+    }
+
+    void FadeIn()
+    {
+        var fade = new DoubleAnimation { From = 0, To = 1, Duration = TimeSpan.FromMilliseconds(83) };
+        Storyboard.SetTarget(fade, root);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        new Storyboard { Children = { fade } }.Begin();
     }
 
     /// The size of the picture: as big as fits, never bigger than the window itself.
@@ -169,14 +178,15 @@ partial class Preview : Overlay
         AutomationProperties.SetName(close, "Close " + title);
         close.Click += (_, _) => PInvoke.PostMessage(window, PInvoke.WM_CLOSE, 0, 0);
 
-        var text = new TextBlock { Text = title, FontFamily = Fonts.Text, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(24, 0, 32, 0) };
+        var text = new TextBlock { Text = title, FontFamily = Fonts.Text, FontSize = 14, Style = (Style)App.Current.Resources["QuietText"], TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(24, 0, 0, 0) };
         var head = new Grid { Height = 32, Children = { new Image { Source = icon, Width = 16, Height = 16, HorizontalAlignment = HorizontalAlignment.Left }, text, close } };
-        var body = new StackPanel { Width = Math.Max(frame.Width, 140), Margin = new Thickness(8, 0, 8, 8), Children = { head, frame } };
+        var body = new StackPanel { Width = Math.Max(frame.Width, 120), Margin = new Thickness(8, 0, 8, 8), Children = { head, frame } };
 
-        var card = new Button { Content = body, CornerRadius = new CornerRadius(4), Style = (Style)App.Current.Resources["TaskbarButton"] };
+        var card = new Button { Content = body, CornerRadius = new CornerRadius(4), Padding = new Thickness(0), Style = (Style)App.Current.Resources["TaskbarButton"] };
         AutomationProperties.SetName(card, title);
-        card.PointerEntered += (_, _) => close.Opacity = 1;
-        card.PointerExited += (_, _) => close.Opacity = 0;
+        void Closable(bool on) { close.Opacity = on ? 1 : 0; text.Margin = new Thickness(24, 0, on ? 32 : 0, 0); }
+        card.PointerEntered += (_, _) => Closable(true);
+        card.PointerExited += (_, _) => Closable(false);
         card.Click += (_, _) => { Close(); Apps.Activate(window); };
         return card;
     }

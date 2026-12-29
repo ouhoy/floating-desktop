@@ -17,6 +17,7 @@ public partial class App : Application
     DispatcherQueueTimer? soon, clock;
     TopBar? top;
     Dock? dock;
+    Preview? preview;
     bool reading, again;
     int seconds;
 
@@ -34,8 +35,9 @@ public partial class App : Application
     {
         Directory.CreateDirectory(Program.Folder);
         Panels.Start();
-        top = new TopBar();
-        dock = new Dock();
+        preview = new Preview();
+        top = new TopBar(preview);
+        dock = new Dock(preview);
         Taskbar.Hide();
         top.AppWindow.Show(false);
         dock.AppWindow.Show(false);
@@ -55,8 +57,6 @@ public partial class App : Application
         OnSettings();
         Refresh();
     }
-
-    internal int CentreOf(DockButton button) => dock!.CentreOf(button);
 
     void Hook(uint from, uint to) => hooks.Add(PInvoke.SetWinEventHook(from, to, null, onEvent, 0, 0, PInvoke.WINEVENT_OUTOFCONTEXT | PInvoke.WINEVENT_SKIPOWNPROCESS));
 
@@ -87,6 +87,7 @@ public partial class App : Application
     public void OnSettings()
     {
         dock?.SetLight(Light);
+        preview?.SetLight(Light);
         top?.OnWallpaper();
     }
 
