@@ -13,6 +13,9 @@
                     <SolidColorBrush x:Key="PlateEdge" Color="#0F000000" />
                     <Thickness x:Key="PlateEdgeWidth">0,0,0,1</Thickness>
                     <SolidColorBrush x:Key="DockEdge" Color="#66FFFFFF" />
+                    <SolidColorBrush x:Key="PlateFront" Color="#B3FFFFFF" />
+                    <SolidColorBrush x:Key="PlateCalling" Color="#E9AFAA" />
+                    <SolidColorBrush x:Key="MarkFront" Color="{ThemeResource SystemAccentColor}" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Default">
                     <SolidColorBrush x:Key="PlateHover" Color="#0FFFFFFF" />
@@ -20,6 +23,9 @@
                     <SolidColorBrush x:Key="PlateEdge" Color="#0DFFFFFF" />
                     <Thickness x:Key="PlateEdgeWidth">0,1,0,0</Thickness>
                     <SolidColorBrush x:Key="DockEdge" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="PlateFront" Color="#15FFFFFF" />
+                    <SolidColorBrush x:Key="PlateCalling" Color="#7F434A" />
+                    <SolidColorBrush x:Key="MarkFront" Color="{ThemeResource SystemAccentColorLight2}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
@@ -64,7 +70,14 @@
             <Style x:Key="CautionText" TargetType="TextBlock"><Setter Property="Foreground" Value="{ThemeResource SystemFillColorCautionBrush}" /></Style>
             <Style x:Key="CriticalText" TargetType="TextBlock"><Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" /></Style>
             <Style x:Key="OpenMark" TargetType="Border"><Setter Property="Background" Value="{ThemeResource ControlStrongFillColorDefaultBrush}" /></Style>
-            <Style x:Key="FrontMark" TargetType="Border"><Setter Property="Background" Value="{ThemeResource AccentFillColorDefaultBrush}" /></Style>
+            <Style x:Key="FrontMark" TargetType="Border"><Setter Property="Background" Value="{ThemeResource MarkFront}" /></Style>
+            <Style x:Key="CallingMark" TargetType="Border"><Setter Property="Background" Value="{ThemeResource SystemFillColorCriticalBrush}" /></Style>
+            <Style x:Key="FrontPlate" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource PlateFront}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource PlateEdge}" />
+                <Setter Property="BorderThickness" Value="{ThemeResource PlateEdgeWidth}" />
+            </Style>
+            <Style x:Key="CallingPlate" TargetType="Border"><Setter Property="Background" Value="{ThemeResource PlateCalling}" /></Style>
             <Style x:Key="DockEdgeStyle" TargetType="Border"><Setter Property="BorderBrush" Value="{ThemeResource DockEdge}" /></Style>
 
             <Style x:Key="PanelEdgeStyle" TargetType="Border"><Setter Property="BorderBrush" Value="{ThemeResource SurfaceStrokeColorFlyoutBrush}" /></Style>

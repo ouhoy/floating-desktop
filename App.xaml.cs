@@ -25,7 +25,11 @@ public partial class App : Application
     {
         InitializeComponent();
         onEvent = OnEvent;
-        UnhandledException += (_, problem) => File.AppendAllText(Path.Combine(Program.Folder, "problems.txt"), $"{DateTime.Now:u} {problem.Exception}\n");
+        UnhandledException += (_, problem) =>
+        {
+            problem.Handled = true; // a taskbar that is slightly wrong is better than one that is gone
+            File.AppendAllText(Path.Combine(Program.Folder, "problems.txt"), $"{DateTime.Now:u} {problem.Exception}\n");
+        };
     }
 
     /// The taskbar has its own light or dark setting, apart from the one for apps.
@@ -100,7 +104,7 @@ public partial class App : Application
         top!.Release();
         dock!.Release();
         Taskbar.Show();
-        Exit();
+        Environment.Exit(0); // Exit() leaves the program running without windows
     }
 
     /// Presses keys as if on the keyboard, all down and then all up again.

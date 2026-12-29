@@ -26,6 +26,8 @@ partial class Dock : Bar
     readonly DockButton start = new("Start"), taskView = new("Task view");
     readonly Dictionary<string, DockButton> apps = [];
     readonly Preview preview;
+    static readonly uint FromShell = PInvoke.RegisterWindowMessage("SHELLHOOK");
+    readonly HashSet<HWND> calling = []; // windows that want attention, until they are in front
     List<Taskbar.AppButton> pinned = [];
     bool light = true;
 
@@ -54,6 +56,14 @@ partial class Dock : Bar
         root = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), Children = { card } };
         root.RightTapped += (_, e) => Menu(e.GetPosition(root));
         Content = root;
+        PInvoke.RegisterShellHookWindow(Handle);
+    }
+
+    protected override nint? OnMessage(uint message, WPARAM w, LPARAM l)
+    {
+        const uint flash = 0x8006; // HSHELL_FLASH
+        if (message == FromShell && w.Value == flash && calling.Add(new HWND(l.Value))) DispatcherQueue.TryEnqueue(Refresh);
+        return base.OnMessage(message, w, l);
     }
 
     protected override void OnPlaced(RECT where)
@@ -114,6 +124,7 @@ partial class Dock : Bar
         }
 
         var front = Apps.Front();
+        calling.Remove(front);
         double width = Math.Min(DockButton.CellWidth, (ScreenWidth / Scale - 2 * Gap - 16) / (order.Count + 2));
         start.Width = taskView.Width = width;
         for (int i = 0; i < order.Count; i++)
@@ -125,7 +136,7 @@ partial class Dock : Bar
                 Draw(button);
             }
             button.Width = width;
-            button.SetWindows(open.TryGetValue(key, out var app) ? app.Windows : [], front);
+            button.SetWindows(open.TryGetValue(key, out var app) ? app.Windows : [], front, calling);
             int at = icons.Children.IndexOf(button);
             if (at == i + 2) continue;
             if (at >= 0) icons.Children.RemoveAt(at);
@@ -196,6 +207,7 @@ partial class DockButton : Button
 
     readonly ContentPresenter picture = new() { Width = PictureSize, Height = PictureSize, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
     readonly Border mark = new() { Width = 0, Height = 3, CornerRadius = new CornerRadius(1.5), VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 7) };
+    readonly Border plate = new() { Margin = new Thickness((CellWidth - 52) / 2, 6, (CellWidth - 52) / 2, 6), CornerRadius = new CornerRadius(6), Opacity = 0, OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(167) } };
     readonly Visual visual;
 
     public DockButton(string name)
@@ -204,7 +216,7 @@ partial class DockButton : Button
         Width = CellWidth;
         Height = Dock.Size;
         Padding = new Thickness((CellWidth - 52) / 2, 6, (CellWidth - 52) / 2, 6);
-        Content = new Grid { Children = { picture, mark } };
+        Content = new Grid { Children = { plate, picture, mark } };
         AutomationProperties.SetName(this, name);
         mark.Style = (Style)App.Current.Resources["OpenMark"];
 
@@ -244,11 +256,14 @@ partial class DockButton : Button
     public void Draw(DataTemplate drawing) => picture.Content = drawing.LoadContent();
     public void Draw(ImageSource source) => picture.Content = new Image { Source = source, Width = PictureSize, Height = PictureSize };
 
-    public void SetWindows(List<HWND> windows, HWND front)
+    public void SetWindows(List<HWND> windows, HWND front, HashSet<HWND> calling)
     {
         (Windows, IsFront) = (windows, windows.Contains(front));
-        double width = windows.Count == 0 ? 0 : IsFront ? 16 : 6;
-        mark.Style = (Style)App.Current.Resources[IsFront ? "FrontMark" : "OpenMark"];
+        bool calls = windows.Exists(calling.Contains);
+        double width = windows.Count == 0 ? 0 : calls ? 32 : IsFront ? 16 : 6;
+        mark.Style = (Style)App.Current.Resources[calls ? "CallingMark" : IsFront ? "FrontMark" : "OpenMark"];
+        if (calls || IsFront) plate.Style = (Style)App.Current.Resources[calls ? "CallingPlate" : "FrontPlate"];
+        plate.Opacity = calls || IsFront ? 1 : 0;
         if (Tag is double shown && shown == width) return;
         Tag = width;
         var grow = new DoubleAnimation { To = width, Duration = Quick, EnableDependentAnimation = true, EasingFunction = new CubicEase() };

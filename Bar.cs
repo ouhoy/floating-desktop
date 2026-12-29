@@ -154,6 +154,9 @@ partial class ClearBackdrop : SystemBackdrop
         target.SystemBackdrop = null;
     }
 
+    /// The built-in answer to a change of theme fails for a material of one's own.
+    protected override void OnDefaultSystemBackdropConfigurationChanged(ICompositionSupportsSystemBackdrop target, XamlRoot root) { }
+
     struct Options { public int Size, Thread, Apartment; }
     [DllImport("CoreMessaging.dll")] static extern int CreateDispatcherQueueController(Options options, out nint controller);
 }
@@ -178,4 +181,7 @@ partial class TaskbarAcrylic : SystemBackdrop
         base.OnTargetDisconnected(target);
         controller.RemoveSystemBackdropTarget(target);
     }
+
+    /// The built-in answer to a change of theme fails for a material of one's own.
+    protected override void OnDefaultSystemBackdropConfigurationChanged(ICompositionSupportsSystemBackdrop target, XamlRoot root) { }
 }
