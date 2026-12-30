@@ -91,7 +91,11 @@ partial class SettingsPanel : StackPanel
     {
         Children.Add(new TextBlock { Text = name, FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, Children.Count == 0 ? 0 : 12, 0, 4) });
         var list = new StackPanel();
-        foreach (var row in rows) list.Children.Add(row);
+        foreach (var row in rows)
+        {
+            foreach (var control in ((Grid)row).Children.OfType<Control>()) AutomationProperties.SetHelpText(control, name); // two of them have the same name
+            list.Children.Add(row);
+        }
         Children.Add(new Border { Child = list, CornerRadius = new CornerRadius(6), Style = (Style)App.Current.Resources["Card"] });
     }
 
