@@ -261,6 +261,7 @@ static class Panels
             if (now.left == x && now.top == y) return;
             shift = (x - now.left, y - now.top);
             PInvoke.SetWindowPos(window, default, x, y, 0, 0, Move);
+            if (menuX != null) App.Visit(StartX, y + (int)(7 * Scale)); // the mouse opened it, and after the keys Windows and X it has a frame around its first line until it sees the mouse
         }
         else if (!Open(menu) || ClassOf(menu) != Popup) PInvoke.ShowWindowAsync(window, SHOW_WINDOW_CMD.SW_HIDE);
         else if (now.left != submenu.X || now.top != submenu.Y) // where Windows put it, not where this did

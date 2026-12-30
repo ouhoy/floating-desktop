@@ -190,7 +190,7 @@ partial class Dock : Bar
         slots = [start, taskView];
         foreach (var button in slots) { icons.Children.Add(button); Watch(button); }
         start.Click += (_, _) => { preview.Close(); if (!Panels.WasOpen(Panels.Kind.Start)) Panels.FromBottom(() => App.Press(VIRTUAL_KEY.VK_LWIN)); };
-        start.RightTapped += (_, e) => { e.Handled = true; preview.Close(); Panels.FromBottom(() => App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_X)); };
+        start.RightTapped += (_, e) => { e.Handled = true; preview.Close(); Panels.FromBottom(() => App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_X), CentreOf(start)); };
         Panels.Changed += (kind, open) => { if (kind == Panels.Kind.Start) start.Hold(open); };
         taskView.Click += (_, _) => { preview.Close(); App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_TAB); };
 

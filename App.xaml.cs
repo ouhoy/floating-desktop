@@ -5,6 +5,7 @@ using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.Accessibility;
 using Windows.Win32.UI.Input.KeyboardAndMouse;
+using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace FloatingDesktop;
 
@@ -136,6 +137,21 @@ public partial class App : Application
     internal static void Press(params VIRTUAL_KEY[] keys) => Send([.. keys.Select(key => Key(key, 0)), .. keys.Reverse().Select(key => Key(key, KEYBD_EVENT_FLAGS.KEYEVENTF_KEYUP))]);
 
     internal static void Nudge() => Send(new INPUT { type = INPUT_TYPE.INPUT_MOUSE, Anonymous = { mi = { dwFlags = MOUSE_EVENT_FLAGS.MOUSEEVENTF_MOVE } } });
+
+    /// The pointer goes there and back at once, which nobody sees.
+    internal static void Visit(int x, int y)
+    {
+        PInvoke.GetCursorPos(out var from);
+        Send(To(x, y), To(from.X, from.Y));
+
+        static INPUT To(int x, int y) => new()
+        {
+            type = INPUT_TYPE.INPUT_MOUSE,
+            Anonymous = { mi = {
+                dx = (int)((x + 0.5) * 65536 / PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSCREEN)), dy = (int)((y + 0.5) * 65536 / PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CYSCREEN)),
+                dwFlags = MOUSE_EVENT_FLAGS.MOUSEEVENTF_MOVE | MOUSE_EVENT_FLAGS.MOUSEEVENTF_ABSOLUTE } },
+        };
+    }
 
     internal static void Release(VIRTUAL_KEY key) => Send(Key(key, KEYBD_EVENT_FLAGS.KEYEVENTF_KEYUP));
 
