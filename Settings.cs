@@ -34,10 +34,11 @@ sealed class Settings
         catch (Exception problem) when (problem is IOException or UnauthorizedAccessException or JsonException) { return new(); } // the first start, or a damaged file
     }
 
-    public void Save()
+    /// quietly: nothing has to look different now.
+    public void Save(bool quietly = false)
     {
         File.WriteAllText(Kept, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
-        Changed();
+        if (!quietly) Changed();
     }
 
     const string Run = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", Name = "Floating Desktop";

@@ -39,11 +39,14 @@ partial class SettingsPanel : StackPanel
             Row("12-hour clock", Switch(() => Now.ClockHas12Hours, on => Now.ClockHas12Hours = on)));
 
         news = Words("");
+        var quit = new Button { Content = "Quit" };
+        quit.Click += (_, _) => App.Current.Quit();
         update.Click += (_, _) => { if (Update.Found == null) Look(now: true); else Install(); };
         var about = Row(news, update);
         Group("Floating Desktop",
             Row("Start with Windows", Switch(() => Settings.StartsWithWindows, on => Settings.StartsWithWindows = on)),
-            new StackPanel { Children = { about, progress } });
+            new StackPanel { Children = { about, progress } },
+            Row(Words("Back to the Windows taskbar"), quit));
         Say($"Version {Update.Current.ToString(3)}");
         Look(now: false);
     }
@@ -110,7 +113,7 @@ partial class SettingsPanel : StackPanel
 
     static ToggleSwitch Switch(Func<bool> get, Action<bool> set)
     {
-        var toggle = new ToggleSwitch { IsOn = get(), OnContent = null, OffContent = null, MinWidth = 0, Margin = new Thickness(0, 0, -8, 0) };
+        var toggle = new ToggleSwitch { IsOn = get(), OnContent = null, OffContent = null, MinWidth = 0, Margin = new Thickness(0, 0, -12, 0) };
         toggle.Toggled += (_, _) => { set(toggle.IsOn); Now.Save(); };
         return toggle;
     }

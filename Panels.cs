@@ -48,6 +48,7 @@ static class Panels
         var front = PInvoke.GetForegroundWindow();
         if (IsUsers(front)) user = front;
         Keys.Start(DispatcherQueue.GetForCurrentThread());
+        Address("ms-actioncenter:", verb: "nothing"); // does nothing, but the first time takes Windows three times as long, and now that isn't the user's first click
     }
 
     public static void Stop()
@@ -62,10 +63,11 @@ static class Panels
     public static void OpenNotices() => FromTop(() => Address("ms-actioncenter:", VK_N));
 
     /// Unlike the shortcut, this doesn't draw a frame around the first button, just like a click on the real taskbar.
-    static void Address(string address, VIRTUAL_KEY key) => Task.Run(() =>
+    static void Address(string address, VIRTUAL_KEY key = default, string verb = "") => Task.Run(() =>
     {
-        try { Process.Start(new ProcessStartInfo(address) { UseShellExecute = true })?.Dispose(); }
-        catch (System.ComponentModel.Win32Exception) { App.Press(VK_LWIN, key); } // an older Windows
+        PInvoke.AllowSetForegroundWindow(uint.MaxValue); // any program: the panel, which has to notice a click elsewhere
+        try { Process.Start(new ProcessStartInfo(address) { UseShellExecute = true, Verb = verb })?.Dispose(); }
+        catch (System.ComponentModel.Win32Exception) { if (key != default) App.Press(VK_LWIN, key); } // an older Windows
     });
 
     /// Opens something of Windows' own that belongs under the top bar.
@@ -77,8 +79,8 @@ static class Panels
             await Taskbar.MoveTo(Taskbar.Top);
             long top = asked = Environment.TickCount64;
             open();
-            // Back before Windows makes room for the taskbar up there, which takes it a quarter of a second: every window would move.
-            while (opened < top && Environment.TickCount64 - top < 190) await Task.Delay(8);
+            // Back before Windows makes room for the taskbar up there, which takes it a quarter of a second: every window would move. That is still better than a panel at the wrong edge, on a busy PC.
+            while (opened < top && Environment.TickCount64 - top < 500) await Task.Delay(8);
             await Task.Delay(20);
             await Taskbar.MoveTo(Taskbar.Bottom);
             moved = Environment.TickCount64;
@@ -130,10 +132,10 @@ static class Panels
 
     static HWND Back => PInvoke.IsWindowVisible(user) && !PInvoke.IsIconic(user) ? user : PInvoke.GetShellWindow();
 
-    /// Windows only lets the program that got the last input move the focus, and a click on a bar that never takes the focus doesn't count. No app reacts to this key.
+    /// Windows only lets the program that got the last input move the focus. So this makes some: the mouse moves by nothing. After a key, panels would draw a frame around their first button.
     public static void Focus(HWND window)
     {
-        App.Press(VK_NONAME);
+        App.Nudge();
         PInvoke.SetForegroundWindow(window);
     }
 
@@ -208,7 +210,7 @@ static class Panels
         if (Open(window)) { opened = Environment.TickCount64; Follow(window, known); }
 
         int y = now.top;
-        if (known is Kind.Quick or Kind.Notices) y = BarBottom;
+        if (known is Kind.Quick or Kind.Notices) y = BarBottom - (int)Math.Round((known == Kind.Quick ? 5 : 1) * Scale); // they bring 13 and 9 of space with them, and everything else under the bar has 8
         else if (known == Kind.Start && PInvoke.GetWindowRect(Taskbar.Window, out RECT taskbar) && Math.Abs(now.bottom - taskbar.top) <= 2) y = DockTop - now.Height;
         if (now.top == y) return;
         before.TryAdd(window, now);
@@ -219,7 +221,8 @@ static class Panels
     {
         if (!followed.Add(window)) return;
         Changed(kind, true);
-        if (kind == Kind.Quick && PInvoke.GetForegroundWindow() != window) Focus(window); // or it wouldn't notice a click elsewhere
+        await Task.Delay(100);
+        if (kind == Kind.Quick && Open(window) && IsUsers(PInvoke.GetForegroundWindow())) Focus(window); // or it wouldn't notice a click elsewhere
         while (Open(window)) await Task.Delay(60);
         followed.Remove(window);
         if (!IsOpen(kind)) Changed(kind, false);

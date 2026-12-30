@@ -133,6 +133,8 @@ public partial class App : Application
     /// Presses keys as if on the keyboard, all down and then all up again.
     internal static void Press(params VIRTUAL_KEY[] keys) => Send([.. keys.Select(key => Key(key, 0)), .. keys.Reverse().Select(key => Key(key, KEYBD_EVENT_FLAGS.KEYEVENTF_KEYUP))]);
 
+    internal static void Nudge() => Send(new INPUT { type = INPUT_TYPE.INPUT_MOUSE, Anonymous = { mi = { dwFlags = MOUSE_EVENT_FLAGS.MOUSEEVENTF_MOVE } } });
+
     internal static void Release(VIRTUAL_KEY key) => Send(Key(key, KEYBD_EVENT_FLAGS.KEYEVENTF_KEYUP));
 
     static INPUT Key(VIRTUAL_KEY key, KEYBD_EVENT_FLAGS flags) => new() { type = INPUT_TYPE.INPUT_KEYBOARD, Anonymous = { ki = { wVk = key, dwFlags = flags, dwExtraInfo = Keys.Ours } } };

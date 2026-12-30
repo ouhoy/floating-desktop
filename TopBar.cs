@@ -69,7 +69,7 @@ partial class TopBar : Bar
         right.LayoutUpdated += (_, _) => { foreach (var (item, app) in apps) item.Place = PlaceOf(app.Button); };
         right.ActualThemeChanged += (_, _) => ShowTray();
         glass = new() { SystemBackdrop = acrylic };
-        root = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), Children = { glass, line, weather, right } };
+        root = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), Children = { glass, line, Shade(weather), weather, Shade(right), right } };
         root.RightTapped += (_, e) => Menu(root, e.GetPosition(root));
         root.PointerEntered += (_, _) => Panels.Prepare();
         Pressable(root);
@@ -80,6 +80,30 @@ partial class TopBar : Bar
             foreach (var part in kind switch { Panels.Kind.Quick => [status], Panels.Kind.Notices => new[] { time, bell }, Panels.Kind.Widgets => [weather], _ => [] }) Hold(part, open);
         };
         OnChoices();
+    }
+
+    /// A soft shadow under all of it, as Windows gives the words under the icons on the desktop, for where the wallpaper has light and dark patches.
+    static Border Shade(FrameworkElement of)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(of);
+        var make = visual.Compositor;
+        var picture = make.CreateVisualSurface();
+        picture.SourceVisual = visual;
+        var shadow = make.CreateDropShadow();
+        (shadow.BlurRadius, shadow.Mask) = (10, make.CreateSurfaceBrush(picture));
+        var sprite = make.CreateSpriteVisual();
+        sprite.Shadow = shadow;
+        var shade = new Border { HorizontalAlignment = of.HorizontalAlignment, IsHitTestVisible = false };
+        ElementCompositionPreview.SetElementChildVisual(shade, sprite);
+        of.SizeChanged += (_, e) =>
+        {
+            shade.Width = e.NewSize.Width;
+            sprite.Size = picture.SourceSize = new((float)e.NewSize.Width, (float)e.NewSize.Height);
+        };
+        void Colour() => (shadow.Color, shadow.Opacity) = of.ActualTheme == ElementTheme.Dark ? (Microsoft.UI.Colors.Black, 0.55f) : (Microsoft.UI.Colors.White, 0.45f);
+        of.ActualThemeChanged += (_, _) => Colour();
+        Colour();
+        return shade;
     }
 
     static TextBlock Words(Windows.UI.Text.FontWeight weight) => new() { FontFamily = Fonts.Text, FontSize = 13, FontWeight = weight, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 1) /* capitals exactly level with the icons */ };
@@ -307,9 +331,16 @@ partial class TopBar : Bar
     void Sort()
     {
         var all = Tray.Items.Reverse().Where(apps.ContainsKey).Select(item => apps[item].Button).Append(own).Concat(others.Values).Append(status);
-        if (Settings.Now.BarOrder is { } order) all = all.OrderBy(part => order.IndexOf(part.Name)); // a new one goes on the left
+        if (Settings.Now.BarOrder is { } order) all = all.OrderBy(part => order.IndexOf(part.Name) is var at and >= 0 ? at : others.ContainsValue(part) ? order.IndexOf(status.Name) - 0.5 : -1); // a new one goes on the left
         row.Order = [.. all];
+        if (apps.Values.Any(app => Settings.Now.BarOrder?.Contains(app.Button.Name) != true)) Remember(); // or two apps would change places whenever the other one is quicker to start
         row.InvalidateMeasure();
+    }
+
+    void Remember()
+    {
+        Settings.Now.BarOrder = Dock.Ordered(Settings.Now.BarOrder, [.. row.Order.Select(one => one.Name)]);
+        Settings.Now.Save(quietly: true);
     }
 
     bool dragging;
@@ -320,6 +351,7 @@ partial class TopBar : Bar
         part.Name = name;
         row.Children.Add(part);
         ElementCompositionPreview.SetIsTranslationEnabled(part, true);
+        var visual = ElementCompositionPreview.GetElementVisual(part);
         double grip = 0;
         bool held = false;
         void On(RoutedEvent what, Action<PointerRoutedEventArgs> act) => part.AddHandler(what, new PointerEventHandler((_, e) => act(e)), true); // a button keeps these for itself otherwise
@@ -340,26 +372,27 @@ partial class TopBar : Bar
             }
             x = Math.Clamp(x, 0, row.ActualWidth - part.ActualWidth);
             for (int at = row.Order.IndexOf(part); row.Swap(at, x, part.ActualWidth) is { } to; at = to) row.UpdateLayout();
-            part.Translation = new Vector3((float)(x - part.ActualOffset.X), 0, 0);
+            visual.Properties.InsertVector3("Translation", new((float)(x - part.ActualOffset.X), 0, 0));
         });
         foreach (var let in new[] { UIElement.PointerReleasedEvent, UIElement.PointerCanceledEvent, UIElement.PointerCaptureLostEvent }) On(let, _ =>
         {
             if (!held) return;
             held = false;
             if (!dragging) return;
-            Settings.Now.BarOrder = Dock.Ordered(Settings.Now.BarOrder, [.. row.Order.Select(one => one.Name)]);
-            Settings.Now.Save();
+            Remember();
             Drop(part);
         });
     }
 
     async void Drop(Button part)
     {
-        part.TranslationTransition = new Vector3Transition { Duration = Motion.Time(200) };
-        part.Translation = default;
+        var visual = ElementCompositionPreview.GetElementVisual(part);
+        var home = visual.Compositor.CreateScalarKeyFrameAnimation();
+        home.InsertKeyFrame(1, 0, visual.Compositor.CreateCubicBezierEasingFunction(Motion.Stop.A, Motion.Stop.B));
+        home.Duration = Motion.Time(200);
+        visual.StartAnimation("Translation.X", home);
         Hold(part, false);
         await Task.Delay(Motion.Time(350));
-        part.TranslationTransition = null;
         Canvas.SetZIndex(part, 0);
         foreach (var other in row.Order) ElementCompositionPreview.GetElementVisual(other).ImplicitAnimations = null;
         dragging = false;
@@ -384,7 +417,7 @@ partial class TopBar : Bar
         {
             bool twins = all.Count(other => other.Language == keyboard.Language) > 1;
             bool active = now.StartsWith(keyboard.Language) && (!twins || now.Contains(keyboard.Keys));
-            var item = new ToggleMenuFlyoutItem { Text = twins ? $"{keyboard.Language}, {keyboard.Keys}" : keyboard.Language, IsChecked = active, KeyboardAcceleratorTextOverride = keyboard.Sign };
+            var item = new ToggleMenuFlyoutItem { Text = twins ? $"{keyboard.Language}, {keyboard.Keys}" : keyboard.Language, IsChecked = active, Icon = new FontIcon { Glyph = keyboard.Sign, FontFamily = Fonts.Text, FontWeight = FontWeights.SemiBold } };
             item.Click += (_, _) => keyboard.Use();
             menu.Items.Add(item);
         }

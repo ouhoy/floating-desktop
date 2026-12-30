@@ -285,9 +285,14 @@ abstract class Bar : Overlay
     protected unsafe void Show(FlyoutBase what, FrameworkElement on, Windows.Foundation.Point? at = null)
     {
         var theme = App.Light ? ElementTheme.Light : ElementTheme.Dark; // what it opens from can have other colours, because of the wallpaper
-        Style Look(Type kind) => new(kind) { BasedOn = (Style)App.Current.Resources[$"Default{kind.Name}Style"], Setters = { new Setter(FrameworkElement.RequestedThemeProperty, theme) } };
+        Style Look(Type kind) => new(kind) { BasedOn = (Style)App.Current.Resources[$"Default{kind.Name}Style"], Setters = { new Setter(FrameworkElement.RequestedThemeProperty, theme), new Setter(FrameworkElement.MarginProperty, new Thickness(0, at == null ? 3 : 0, 0, 0)) } }; // with WinUI's own distance that makes 8, as for Windows' panels
         if (what is MenuFlyout menu) menu.MenuFlyoutPresenterStyle = Look(typeof(MenuFlyoutPresenter));
-        else if (what is Flyout panel) (panel.FlyoutPresenterStyle, panel.SystemBackdrop) = (Look(typeof(FlyoutPresenter)), new Microsoft.UI.Xaml.Media.DesktopAcrylicBackdrop());
+        else if (what is Flyout panel)
+        {
+            (panel.FlyoutPresenterStyle, panel.SystemBackdrop) = (Look(typeof(FlyoutPresenter)), new Microsoft.UI.Xaml.Media.DesktopAcrylicBackdrop());
+            panel.FlyoutPresenterStyle.Setters.Add(new Setter(Control.BackgroundProperty, new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent)));
+            panel.FlyoutPresenterStyle.Setters.Add(new Setter(FrameworkElement.MaxHeightProperty, 1000));
+        }
         what.ShouldConstrainToRootBounds = false;
         what.Placement = edge == PInvoke.ABE_BOTTOM ? FlyoutPlacementMode.Top : what is Flyout ? FlyoutPlacementMode.Bottom : FlyoutPlacementMode.BottomEdgeAlignedLeft;
         what.OverlayInputPassThroughElement = Content;
