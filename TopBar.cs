@@ -178,8 +178,8 @@ partial class TopBar : Bar
         foreach (var icon in contents.Icons.Where(icon => icon.Text.Length > 0))
         {
             if (icon.Kind == "OmniButtonRight") news = icon;
-            else if (icon.Kind is "OmniButtonLeft" or "ShowDesktopButton" || icon.Text[0] is "\uE971" or "\uE972" or "\uE70D" or "\uE70E") continue; // the date and time, the corner that shows the desktop, and the arrow to the hidden icons, which are all here already
-            else if (icon.Kind is "AccentButton" or "OmniButtonCenter" && !Fonts.IsPrivacy(icon.Text[0])) group.Add(icon); // network, volume, battery
+            else if (icon.Kind == "ShowDesktopButton" || icon.Kind.StartsWith("OmniButton") && !IsSymbol(icon.Text[0]) || icon.Text[0] is "\uE971" or "\uE972" or "\uE70D" or "\uE70E") continue; // the date and time, the corner that shows the desktop, and the arrow to the hidden icons, which are all here already
+            else if ((icon.Kind == "AccentButton" || icon.Kind.StartsWith("OmniButton")) && !Fonts.IsPrivacy(icon.Text[0])) group.Add(icon); // network, volume, battery
             else single.Add(icon); // keyboard language, touch keyboard, pen, microphone in use, ...
         }
         bell.Visibility = news != null && Regex.IsMatch(news.Name, @"\d") ? Visibility.Visible : Visibility.Collapsed; // "2 new notifications"

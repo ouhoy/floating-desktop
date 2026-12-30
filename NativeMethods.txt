@@ -141,3 +141,4 @@ ImmDisableIME
 SC_CLOSE
 LCIDToLocaleName
 WindowFromPoint
+WINDOWPOS

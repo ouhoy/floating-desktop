@@ -263,11 +263,16 @@ abstract class Bar : Overlay
     static FrameworkElement? shownFor;
 
     /// Whatever is open closes when the mouse goes down on the bar.
-    protected static void Pressable(FrameworkElement root) => root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) =>
+    protected static void Pressable(FrameworkElement root)
     {
-        Panels.Dismiss(Shown == null ? null : shownFor);
-        Shown?.Hide();
-    }), true);
+        root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) =>
+        {
+            Panels.Dismiss(Shown == null ? null : shownFor);
+            Shown?.Hide();
+        }), true);
+        foreach (var let in new[] { UIElement.PointerReleasedEvent, UIElement.PointerCanceledEvent, UIElement.PointerCaptureLostEvent })
+            root.AddHandler(let, new PointerEventHandler((_, _) => root.DispatcherQueue.TryEnqueue(() => { if (Shown == null) Panels.Settle(); })), true); // after what the click opens
+    }
 
     protected static MenuFlyoutItem Item(string text, string symbol, Action click)
     {

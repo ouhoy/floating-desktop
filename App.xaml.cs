@@ -20,7 +20,7 @@ public partial class App : Application
     TopBar? top;
     Dock? dock;
     Preview? preview;
-    bool reading, again, taskbarHides;
+    bool reading, again, filled, taskbarHides;
     int seconds, oldScale;
 
     public App()
@@ -104,6 +104,12 @@ public partial class App : Application
                 {
                     dock!.Show(contents.Apps);
                     top!.Show(contents);
+                    filled = true;
+                }
+                else if (!filled) // the dock is still empty
+                {
+                    await Task.Delay(150);
+                    again = true;
                 }
             } while (again);
         }

@@ -140,6 +140,7 @@ static unsafe class Tray
             return parcel->dwData == 1 && parcel->cbData >= sizeof(Sent) ? new(Take((Sent*)parcel->lpData, answer.Value != 0) ? 1 : 0) : answer;
         }
         if (message is PInvoke.WM_COMMAND or >= PInvoke.WM_USER and < 0xC000) return PInvoke.SendMessage(Taskbar.Window, message, w, l);
+        if (message == PInvoke.WM_WINDOWPOSCHANGING) ((WINDOWPOS*)l.Value)->flags &= ~SET_WINDOW_POS_FLAGS.SWP_SHOWWINDOW; // some programs show the taskbar, and find this window. It would lie over the top bar and take its clicks.
         if (message == TaskbarCreated) GoInFront(); // Explorer restarted
         if (message == PInvoke.WM_TIMER)
         {

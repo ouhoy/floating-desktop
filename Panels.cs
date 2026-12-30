@@ -34,6 +34,7 @@ static class Panels
     static int? menuX; // the middle of the icon that an app's menu belongs to
     static long asked, opened, moved; // when something was last asked to open, when something last did, and when the taskbar last changed sides
     static HWND menu, user, front; // the menu that is open, the window the user was in last, and what had the focus last, except for the bars
+    static int presses; // of a mouse button on a bar
     static List<object> shut = []; // what the last press of a mouse button on a bar has closed
     const string Core = "Windows.UI.Core.CoreWindow", QuickWindow = "ControlCenterWindow", WidgetsWindow = "WindowsDashboard", Popup = "Xaml_WindowedPopupClass";
 
@@ -93,10 +94,13 @@ static class Panels
     /// Opens something that belongs above the dock. at: the middle of the icon whose menu it is, which opens from the taskbar's own window.
     public static async void FromBottom(Action open, int? at = null)
     {
-        (menu, menuX) = (default, at);
         await Reach();
-        await moving.WaitAsync();
-        try { if (at != null && moved + 250 - Environment.TickCount64 is var rest and > 0) await Task.Delay((int)rest); } // while the taskbar still arranges itself, it closes its own menus again
+        await moving.WaitAsync(); // a menu that is still opening comes first
+        try
+        {
+            (menu, menuX) = (default, at);
+            if (at != null && moved + 250 - Environment.TickCount64 is var rest and > 0) await Task.Delay((int)rest); // while the taskbar still arranges itself, it closes its own menus again
+        }
         finally { moving.Release(); }
         asked = Environment.TickCount64;
         if (at != null && Taskbar.IsAway) // it hides itself, and a menu only opens from it when it is out. The focus brings it out.
@@ -107,8 +111,29 @@ static class Panels
         open();
     }
 
+    /// The right-click menu of an app. While the taskbar still arranges itself, it closes its own menus again, and on a busy PC that can take a while. Then it is asked once more.
+    public static void AppMenu(string app, int at) => FromBottom(async () =>
+    {
+        int press = presses;
+        for (int i = 0; i < 3 && !HasMenu && press == presses; i++)
+        {
+            long since = asked = Environment.TickCount64;
+            await Taskbar.Menu("Appid: " + app);
+            while (!HasMenu && Environment.TickCount64 - since < 700) await Task.Delay(20);
+            await Task.Delay(200);
+        }
+    }, at);
+
     /// The right-click menu of Start. By the keys Windows and X it has a frame around its first line, and the letters in it work. For the mouse, Windows' own Start button comes under the dock's and gets the click.
-    public static void StartMenu(bool byKeys = false) => FromBottom(async () =>
+    public static void StartMenu(bool byKeys = false)
+    {
+        if (clicking) missed = true; // this is our own click below: Windows put the taskbar back just then, so it came to the dock
+        else FromBottom(() => OpenStartMenu(byKeys), 0);
+    }
+
+    static bool clicking, missed;
+
+    static async void OpenStartMenu(bool byKeys)
     {
         // When the taskbar gets the focus it goes back to its own place, so that has to be over. Windows doesn't always give it the first time.
         for (int i = 0; i < 20 && PInvoke.GetForegroundWindow() != Taskbar.Window; i++)
@@ -116,38 +141,62 @@ static class Panels
             Focus(Taskbar.Window);
             await Task.Delay(8);
         }
-        int x = StartX(), y = DockTop + (int)(24 * Scale);
-        await Task.Run(() => Taskbar.Shift(x));
-        if (byKeys) App.Press(VK_LWIN, VK_X);
-        else
-            for (int i = 0; i < 10; i++)
-            {
-                while (PInvoke.GetAsyncKeyState((int)VK_LBUTTON) < 0 || PInvoke.GetAsyncKeyState((int)VK_RBUTTON) < 0) await Task.Delay(8); // the pointer would drag along what the user has just pressed
-                Taskbar.TakeClicks();
-                if (Taskbar.IsAt(x, y))
+        bool focused = PInvoke.GetForegroundWindow() == Taskbar.Window;
+        await moving.WaitAsync(); // the next panel has to wait until this menu is there
+        try
+        {
+            int x = StartX(), y = DockTop + (int)(24 * Scale);
+            await Task.Run(() => Taskbar.Shift(x));
+            if (byKeys) App.Press(VK_LWIN, VK_X);
+            else
+                for (int i = 0; i < 10; i++)
                 {
-                    asked = Environment.TickCount64;
-                    App.RightClick(x, y);
-                    break;
+                    if (focused && PInvoke.GetForegroundWindow() != Taskbar.Window || PInvoke.GetAsyncKeyState((int)VK_LBUTTON) < 0 || PInvoke.GetAsyncKeyState((int)VK_RBUTTON) < 0)
+                    {
+                        asked = 0; // the user has clicked elsewhere meanwhile
+                        break;
+                    }
+                    Taskbar.TakeClicks();
+                    if (Taskbar.IsAt(x, y))
+                    {
+                        (clicking, missed, asked) = (true, false, Environment.TickCount64);
+                        App.RightClick(x, y);
+                        while (menu.IsNull && !missed && Environment.TickCount64 - asked < 1500)
+                        {
+                            Taskbar.StayShifted();
+                            await Task.Delay(8);
+                        }
+                        clicking = false;
+                        if (!missed) break;
+                        Focus(Taskbar.Window); // the click has taken it
+                    }
+                    await Task.Delay(30); // Windows is still arranging the taskbar and has put it back
+                    await Task.Run(() => Taskbar.Shift(x));
                 }
-                await Task.Delay(30); // Windows is still arranging the taskbar and has put it back
-                await Task.Run(() => Taskbar.Shift(x));
+            while (menu.IsNull && Environment.TickCount64 - asked < 1500)
+            {
+                Taskbar.StayShifted();
+                await Task.Delay(8);
             }
-        while (menu.IsNull && Environment.TickCount64 - asked < 1500)
-        {
-            Taskbar.StayShifted();
-            await Task.Delay(8);
+            if (!byKeys)
+            {
+                Taskbar.Hide(); // can send it back to its own place, so not before the menu is in its place
+                Tray.GoInFront();
+            }
+            for (int i = 0; i < 5 && focused && Open(menu) && PInvoke.GetForegroundWindow() != Taskbar.Window; i++) // the user clicked elsewhere just before it opened. It only closes when it loses the focus, so it needs to have it first.
+            {
+                Focus(Taskbar.Window);
+                await Task.Delay(50);
+                Focus(Back);
+                await Task.Delay(100);
+            }
         }
-        if (!byKeys)
-        {
-            Taskbar.Hide(); // can send it back to its own place, so not before the menu is in its place
-            Tray.GoInFront();
-        }
+        finally { moving.Release(); }
         while (menu.IsNull && Environment.TickCount64 - asked < 1500 || Open(menu)) await Task.Delay(60); // or the next one, when it was asked for meanwhile
         await moving.WaitAsync();
         try { Taskbar.ShiftBack(); }
         finally { moving.Release(); }
-    }, 0);
+    }
 
     /// The mouse is on the top bar. A taskbar that hides itself takes a moment to come out, and now a click doesn't have to wait for it.
     public static async void Prepare()
@@ -164,13 +213,15 @@ static class Panels
     /// A mouse button went down on the top bar or the dock. As with the real taskbar, that closes whatever is open, and the focus goes back to the window the user was in. own: a menu of the bars' own that is open.
     public static unsafe void Dismiss(object? own)
     {
+        if (clicking) return; // it is not the user's
+        presses++;
         var open = panels.Where(panel => Open(panel.Key)).ToList();
         shut = [.. open.Select(panel => (object)panel.Value).Distinct()];
         if (own != null) shut.Add(own);
         if (Open(front) && !IsUsers(front) && Tray.IconOf(ProcessOf(front)) is { } icon) shut.Add(icon);
 
         var now = PInvoke.GetForegroundWindow();
-        if (ProcessOf(now) == Environment.ProcessId) { if (own == null) Focus(Back); return; } // the click has just taken it from a panel, or a menu of our own closes now
+        if (ProcessOf(now) == Environment.ProcessId) { owed = own == null; return; } // the click has just taken it from a panel, or a menu of our own closes now
         panels.TryGetValue(now, out var focused);
         var unaware = open.Where(panel => !panels.ContainsKey(now) || panel.Value != focused).ToList();
         foreach (var (window, _) in unaware) Focus(window); // a panel closes when it loses the focus, so it needs to have it first
@@ -182,6 +233,15 @@ static class Panels
         if (!menuOpen) return;
         Focus(Taskbar.Window); // a menu of the user's window only closes when the focus really goes
         Focus(now);
+    }
+
+    static bool owed; // the focus, to the window the user was in
+
+    /// Gives the focus back after a click on a bar. Not in the middle of the click: WinUI can lose the rest of it then, and nothing would open.
+    public static void Settle()
+    {
+        if (owed && ProcessOf(PInvoke.GetForegroundWindow()) == Environment.ProcessId) Focus(Back);
+        owed = false;
     }
 
     static HWND Back => PInvoke.IsWindowVisible(user) && !PInvoke.IsIconic(user) ? user : PInvoke.GetShellWindow();
@@ -198,6 +258,7 @@ static class Panels
     /// While a program with an administrator's rights has the focus, such as Task Manager, Windows ignores what this app presses and opens. The desktop takes the focus from it first.
     static async Task Reach()
     {
+        Settle();
         if (PInvoke.PostMessage(PInvoke.GetForegroundWindow(), Hello, 0, 0)) return;
         var (desktop, before) = (PInvoke.GetShellWindow(), user);
         for (int i = 0; i < 20 && front != desktop; i++)
