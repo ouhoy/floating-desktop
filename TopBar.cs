@@ -47,7 +47,7 @@ partial class TopBar : Bar
     {
         this.preview = preview;
         degrees.Margin = new Thickness(6, 0, 7, 1);
-        weather = Part("Weather", new StackPanel { Orientation = Orientation.Horizontal, Children = { picture, degrees, sky } }, () => Toggle(Panels.Kind.Widgets, () => App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_W)), new(Dock.Gap - Space, Above, 0, Above));
+        weather = Part("Weather", new StackPanel { Orientation = Orientation.Horizontal, Children = { picture, degrees, sky } }, () => Toggle(Panels.Kind.Widgets, () => _ = Taskbar.Press(Taskbar.Widgets)), new(Dock.Gap - Space, Above, 0, Above));
         weather.HorizontalAlignment = HorizontalAlignment.Left;
         weather.Visibility = Visibility.Collapsed;
 

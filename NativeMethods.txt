@@ -2,6 +2,7 @@ CUIAutomation8
 IUIAutomation
 IUIAutomationElement3
 IUIAutomationInvokePattern
+IUIAutomationTogglePattern
 IUIAutomationElementArray
 IUIAutomationTextPattern
 UIA_PROPERTY_ID

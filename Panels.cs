@@ -205,12 +205,19 @@ static class Panels
             _ when program == "ShellExperienceHost" && now.Height >= (DockTop - BarBottom) * 3 / 4 => Kind.Notices, // less is a notification that pops up; the list of all of them is taller
             _ => null,
         };
-        if (panel is not { } known) return;
+        if (panel is not { } known)
+        {
+            // A notification comes in from the right, above where the taskbar is. Their list is under the bar, and so are they.
+            int under = BarBottom - (int)(24 * Scale); // the window has 32 of space above it
+            if (program == "ShellExperienceHost" && now.right >= PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSCREEN) && now.top > DockTop / 2) PInvoke.SetWindowPos(window, default, now.left, under, 0, 0, Move);
+            return;
+        }
         panels[window] = known;
         if (Open(window)) { opened = Environment.TickCount64; Follow(window, known); }
 
         int y = now.top;
-        if (known is Kind.Quick or Kind.Notices) y = BarBottom - (int)Math.Round((known == Kind.Quick ? 5 : 1) * Scale); // they bring 13 and 9 of space with them, and everything else under the bar has 8
+        if (known == Kind.Widgets) y = BarBottom - (int)(8 * Scale);
+        else if (known is Kind.Quick or Kind.Notices) y = BarBottom - (int)Math.Round((known == Kind.Quick ? 5 : 1) * Scale); // they bring 13 and 9 of space with them, widgets 16, and everything else under the bar has 8
         else if (known == Kind.Start && PInvoke.GetWindowRect(Taskbar.Window, out RECT taskbar) && Math.Abs(now.bottom - taskbar.top) <= 2) y = DockTop - now.Height;
         if (now.top == y) return;
         before.TryAdd(window, now);

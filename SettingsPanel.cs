@@ -12,7 +12,7 @@ partial class SettingsPanel : StackPanel
     static Settings Now => Settings.Now;
     readonly Button update = new() { Content = "Check for updates", MinWidth = 128 };
     readonly TextBlock news;
-    readonly ProgressBar progress = new() { Visibility = Visibility.Collapsed, Maximum = 1 };
+    readonly ProgressBar progress = new() { Visibility = Visibility.Collapsed, Maximum = 1, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(12, 0, 12, 0) };
 
     public SettingsPanel()
     {
@@ -45,7 +45,7 @@ partial class SettingsPanel : StackPanel
         var about = Row(news, update);
         Group("Floating Desktop",
             Row("Start with Windows", Switch(() => Settings.StartsWithWindows, on => Settings.StartsWithWindows = on)),
-            new StackPanel { Children = { about, progress } },
+            new Grid { Children = { about, progress } },
             Row(Words("Back to the Windows taskbar"), quit));
         Say($"Version {Update.Current.ToString(3)}");
         Look(now: false);

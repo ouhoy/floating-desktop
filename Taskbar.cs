@@ -140,7 +140,7 @@ static class Taskbar
             var texts = new List<IUIAutomationElement>();
             Texts(element, texts);
             var words = texts.Select(text => text.CachedName.ToString()).ToArray();
-            if (id == "WidgetsButton") { contents.Weather.AddRange(words); return; }
+            if (id == Widgets) { contents.Weather.AddRange(words); return; }
             uint? colour = null;
             if (words.Length == 2 && Fonts.IsBattery(words[1])) colour = Colour(texts[1]);
             contents.Icons.Add(new(kind.Split('.')[^1], name, words, colour));
@@ -171,17 +171,23 @@ static class Taskbar
         automation.Value.ElementFromHandle(Window).FindFirst(TreeScope.TreeScope_Descendants, automation.Value.CreatePropertyCondition(property, value));
 
     /// Does what a click on a status icon would do.
-    public static Task Press(string name) => Ask(name, element => ((IUIAutomationInvokePattern)element.GetCurrentPattern(UIA_PATTERN_ID.UIA_InvokePatternId)).Invoke());
+    public static Task Press(string name) => Ask(name, element =>
+    {
+        if (element.GetCurrentPattern(UIA_PATTERN_ID.UIA_InvokePatternId) is IUIAutomationInvokePattern button) button.Invoke();
+        else if (element.GetCurrentPattern(UIA_PATTERN_ID.UIA_TogglePatternId) is IUIAutomationTogglePattern widgets) widgets.Toggle();
+    });
 
     /// Opens the button's own right-click menu. Panels then moves it next to the icon that was clicked.
     public static Task Menu(string name) => Ask(name, element => ((IUIAutomationElement3)element).ShowContextMenu());
 
-    /// name: an app's id as "Appid: …", or what a status icon is called.
+    public const string Widgets = "WidgetsButton";
+
+    /// name: an app's id as "Appid: …", the widgets button, or what a status icon is called.
     static Task Ask(string name, Action<IUIAutomationElement> action) => Task.Run(() =>
     {
         try
         {
-            if (Find(name.StartsWith("Appid: ") ? UIA_PROPERTY_ID.UIA_AutomationIdPropertyId : UIA_PROPERTY_ID.UIA_NamePropertyId, name) is { } element) action(element);
+            if (Find(name == Widgets || name.StartsWith("Appid: ") ? UIA_PROPERTY_ID.UIA_AutomationIdPropertyId : UIA_PROPERTY_ID.UIA_NamePropertyId, name) is { } element) action(element);
         }
         catch (System.Runtime.InteropServices.COMException) { } // the button just went away
     });
