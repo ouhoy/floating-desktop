@@ -158,7 +158,15 @@ static class Apps
         want.QualifierValues["AlternateForm"] = light ? "LIGHTUNPLATED" : "UNPLATED";
         want.QualifierValues["Theme"] = light ? "Light" : "Dark";
         want.QualifierValues["Contrast"] = "Standard";
-        return resources.MainResourceMap.TryGetValue("Files/" + logo.Replace('\\', '/'), want)?.ValueAsString is { } file ? Path.Combine(folder, file) : null;
+        var map = resources.MainResourceMap;
+        var found = map.TryGetValue("Files/" + logo.Replace('\\', '/'), want);
+        string? file = found?.ValueAsString;
+        // These use each other's memory without holding on to it. Cleaned up during the search, they would take the whole program down.
+        GC.KeepAlive(found);
+        GC.KeepAlive(map);
+        GC.KeepAlive(want);
+        GC.KeepAlive(resources);
+        return file == null ? null : Path.Combine(folder, file);
     }
 
     static async Task<byte[]> Load(string file, int pixels)

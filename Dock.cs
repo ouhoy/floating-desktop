@@ -152,6 +152,7 @@ partial class Dock : Bar
     readonly HashSet<HWND> calling = []; // windows that want attention, until they are in front
     List<Taskbar.AppButton> pinned = [];
     bool light = true;
+    double sharp; // the scale the pictures were made for
 
     static readonly string OrderFile = Path.Combine(Program.Folder, "order.txt");
     List<string>? order = File.Exists(OrderFile) ? [.. File.ReadAllLines(OrderFile)] : null; // the user's own, from the first icon they drag. Until then it is the taskbar's.
@@ -188,7 +189,7 @@ partial class Dock : Bar
         Panels.Scale = Scale;
         Panels.DockTop = where.bottom - (int)Math.Round((Size + Gap) * Scale);
         if (slots == null) return; // still being made
-        Pictures(); // sharp again after the screen's scale changed
+        if (sharp != Scale) Pictures(); // the screen's scale changed
         Arrange();
     }
 
@@ -202,6 +203,7 @@ partial class Dock : Bar
 
     void Pictures()
     {
+        sharp = Scale;
         string end = light ? "" : "Dark";
         start.Draw((DataTemplate)App.Current.Resources["StartPicture" + end]);
         taskView.Draw((DataTemplate)App.Current.Resources["TaskViewPicture" + end]);
