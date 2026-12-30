@@ -32,6 +32,7 @@ static class Panels
     static readonly HashSet<HWND> followed = [];
     static readonly SemaphoreSlim moving = new(1);
     static (int X, int Y) shift, submenu; // of the Start button's right-click menu
+    static int? menuX; // the middle of the icon that an app's menu belongs to
     static long asked, opened, moved; // when something was last asked to open, when something last did, and when the taskbar last changed sides
     static HWND menu, user, front; // the menu that is open, the window the user was in last, and what had the focus last, except for the bars
     static List<object> shut = []; // what the last press of a mouse button on a bar has closed
@@ -77,6 +78,7 @@ static class Panels
         try
         {
             await Taskbar.MoveTo(Taskbar.Top);
+            menuX = null;
             long top = asked = Environment.TickCount64;
             open();
             // Back before Windows makes room for the taskbar up there, which takes it a quarter of a second: every window would move. That is still better than a panel at the wrong edge, on a busy PC.
@@ -88,14 +90,19 @@ static class Panels
         finally { moving.Release(); }
     }
 
-    /// Opens something that belongs above the dock. byTaskbar: it opens from the taskbar's own window.
-    public static async void FromBottom(Action open, bool byTaskbar = false)
+    /// Opens something that belongs above the dock. at: the middle of the icon whose menu it is, which opens from the taskbar's own window.
+    public static async void FromBottom(Action open, int? at = null)
     {
-        menu = default;
+        (menu, menuX) = (default, at);
         await moving.WaitAsync();
-        try { if (byTaskbar && moved + 250 - Environment.TickCount64 is var rest and > 0) await Task.Delay((int)rest); } // while the taskbar still arranges itself, it closes its own menus again
+        try { if (at != null && moved + 250 - Environment.TickCount64 is var rest and > 0) await Task.Delay((int)rest); } // while the taskbar still arranges itself, it closes its own menus again
         finally { moving.Release(); }
         asked = Environment.TickCount64;
+        if (at != null && Taskbar.IsAway) // it hides itself, and a menu only opens from it when it is out. The focus brings it out.
+        {
+            Focus(Taskbar.Window);
+            while (Taskbar.IsAway && Environment.TickCount64 - asked < 500) await Task.Delay(8);
+        }
         open();
     }
 
@@ -207,9 +214,17 @@ static class Panels
         };
         if (panel is not { } known)
         {
+            if (program != "ShellExperienceHost") return;
+            int wide = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSCREEN), under = BarBottom - (int)(24 * Scale); // the window of a notification has 32 of space above it
             // A notification comes in from the right, above where the taskbar is. Their list is under the bar, and so are they.
-            int under = BarBottom - (int)(24 * Scale); // the window has 32 of space above it
-            if (program == "ShellExperienceHost" && now.right >= PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSCREEN) && now.top > DockTop / 2) PInvoke.SetWindowPos(window, default, now.left, under, 0, 0, Move);
+            if (now.right >= wide) { if (now.top > DockTop / 2) PInvoke.SetWindowPos(window, default, now.left, under, 0, 0, Move); }
+            // The menu of an app opens above its button on the invisible taskbar, and that is somewhere else than its icon in the dock.
+            else if (menuX is { } middle && (window == menu || Environment.TickCount64 - asked < 1500))
+            {
+                menu = window;
+                int x = Math.Clamp(middle - now.Width / 2, 0, wide - now.Width), top = DockTop - now.Height; // not the top it has now: Windows is just changing that
+                if ((now.left, now.top) != (x, top)) PInvoke.SetWindowPos(window, default, x, top, 0, 0, Move);
+            }
             return;
         }
         panels[window] = known;
@@ -247,7 +262,7 @@ static class Panels
             shift = (x - now.left, y - now.top);
             PInvoke.SetWindowPos(window, default, x, y, 0, 0, Move);
         }
-        else if (!Open(menu)) PInvoke.ShowWindowAsync(window, SHOW_WINDOW_CMD.SW_HIDE);
+        else if (!Open(menu) || ClassOf(menu) != Popup) PInvoke.ShowWindowAsync(window, SHOW_WINDOW_CMD.SW_HIDE);
         else if (now.left != submenu.X || now.top != submenu.Y) // where Windows put it, not where this did
         {
             submenu = (now.left + shift.X, now.top + shift.Y);

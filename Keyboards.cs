@@ -39,7 +39,7 @@ static unsafe class Keyboards
         if (it.dwProfileType == PInvoke.TF_PROFILETYPE_INPUTPROCESSOR)
         {
             ((ITfInputProcessorProfiles)switcher).GetLanguageProfileDescription(it.clsid, it.langid, it.guidProfile, out var name);
-            return name.ToString();
+            return name.ToString() ?? "";
         }
         // The upper half of a keyboard's number is the language it was made for, or F and the number it has in this list.
         const string all = @"SYSTEM\CurrentControlSet\Control\Keyboard Layouts";
