@@ -151,9 +151,47 @@ static class Taskbar
 
     static readonly Lazy<IUIAutomation> automation = new(() => (IUIAutomation)new CUIAutomation8());
 
+    /// Explorer is starting, or doesn't answer. .NET turns some of the answers into exceptions of its own.
+    static bool IsBusy(Exception problem) => problem is System.Runtime.InteropServices.COMException or InvalidCastException or NullReferenceException or TimeoutException or InvalidOperationException or NotSupportedException;
+
+    /// Something in the taskbar is different now. Comes on any thread.
+    public static event Action Changed = () => { };
+    /// Whether it says so by itself. If not, it has to be read again and again.
+    public static bool Speaks { get; private set; }
+    static HWND heard;
+
+    sealed class Ear : IUIAutomationPropertyChangedEventHandler, IUIAutomationStructureChangedEventHandler
+    {
+        public void HandlePropertyChangedEvent(IUIAutomationElement sender, UIA_PROPERTY_ID what, object value) => Changed();
+        public unsafe void HandleStructureChangedEvent(IUIAutomationElement sender, StructureChangeType what, Windows.Win32.System.Com.SAFEARRAY* id) => Changed();
+    }
+
+    static unsafe bool Listen(HWND window)
+    {
+        if (window == heard) return true; // it is another one after Explorer has started again
+        try
+        {
+            var (taskbar, ear, name) = (automation.Value.ElementFromHandle(window), new Ear(), UIA_PROPERTY_ID.UIA_NamePropertyId);
+            automation.Value.AddPropertyChangedEventHandlerNativeArray(taskbar, TreeScope.TreeScope_Subtree, null, ear, &name, 1);
+            automation.Value.AddStructureChangedEventHandler(taskbar, TreeScope.TreeScope_Subtree, null, ear);
+            heard = window;
+            return true;
+        }
+        catch (Exception problem) when (IsBusy(problem)) { return false; }
+    }
+
     /// Reads the taskbar the way a screen reader does. Slow (it asks another program), so call it off the main thread.
     public static Contents? Read()
     {
+        var contents = Contained(out bool listening);
+        Speaks = listening && contents != null;
+        return contents;
+    }
+
+    static Contents? Contained(out bool listening)
+    {
+        var window = Window;
+        listening = Listen(window); // first, or a change in between would be missed
         try
         {
             var ask = automation.Value.CreateCacheRequest();
@@ -163,10 +201,10 @@ static class Taskbar
             ask.TreeScope = TreeScope.TreeScope_Subtree;
             ask.TreeFilter = automation.Value.RawViewCondition;
             var contents = new Contents([], []);
-            Walk(automation.Value.ElementFromHandleBuildCache(Window, ask), contents);
+            Walk(automation.Value.ElementFromHandleBuildCache(window, ask), contents);
             return contents.Apps.Count + contents.Icons.Count == 0 ? null : contents;
         }
-        catch (Exception problem) when (problem is System.Runtime.InteropServices.COMException or InvalidCastException or NullReferenceException) { return null; } // Explorer is starting or busy
+        catch (Exception problem) when (IsBusy(problem)) { return null; }
     }
 
     static void Walk(IUIAutomationElement element, Contents contents)
@@ -227,6 +265,6 @@ static class Taskbar
         {
             if (Find(name == Widgets || name.StartsWith("Appid: ") ? UIA_PROPERTY_ID.UIA_AutomationIdPropertyId : UIA_PROPERTY_ID.UIA_NamePropertyId, name) is { } element) action(element);
         }
-        catch (System.Runtime.InteropServices.COMException) { } // the button just went away
+        catch (Exception problem) when (IsBusy(problem)) { } // or the button just went away
     });
 }

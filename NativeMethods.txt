@@ -5,6 +5,8 @@ IUIAutomationInvokePattern
 IUIAutomationTogglePattern
 IUIAutomationElementArray
 IUIAutomationTextPattern
+IUIAutomationPropertyChangedEventHandler
+IUIAutomationStructureChangedEventHandler
 UIA_PROPERTY_ID
 UIA_PATTERN_ID
 UIA_TEXTATTRIBUTE_ID

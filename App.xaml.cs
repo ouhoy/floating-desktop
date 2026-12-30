@@ -58,14 +58,19 @@ public partial class App : Application
         soon = DispatcherQueue.GetForCurrentThread().CreateTimer();
         soon.Interval = TimeSpan.FromMilliseconds(60);
         soon.IsRepeating = false;
-        soon.Tick += (_, _) => { dock.Refresh(); Refresh(); };
+        soon.Tick += (_, _) =>
+        {
+            dock.Refresh();
+            if (!Taskbar.Speaks) Refresh();
+        };
+        Taskbar.Changed += () => main.TryEnqueue(Refresh);
         clock = DispatcherQueue.GetForCurrentThread().CreateTimer();
         clock.Interval = TimeSpan.FromSeconds(1);
         clock.Tick += (_, _) =>
         {
             clock.Interval = TimeSpan.FromMilliseconds(1005 - DateTime.Now.Millisecond); // right after the second changes
             top.Tick();
-            if (++seconds % 3 == 0) Refresh();
+            if (++seconds % (Taskbar.Speaks ? 30 : 3) == 0) Refresh(); // 30: just in case
             oldScale = top.HasOldScale ? oldScale + 1 : 0;
             if (oldScale == 2) Quit(startAgain: true); // new windows are the only way to the new scale
         };
