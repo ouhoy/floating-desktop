@@ -141,7 +141,7 @@ static class Fonts
         try
         {
             if (!File.Exists(copy)) File.Copy(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"SystemApps\MicrosoftWindows.Client.Core_cw5n1h2txyewy\SystemTray\Assets", name), copy);
-            return new($"ms-appx:///{name}#SysBatt Fluent Icons");
+            return new($"ms-appx:///{copy.Replace('\\', '/')}#SysBatt Fluent Icons"); // the full path, because the one-file exe unpacks itself somewhere else
         }
         catch (Exception problem) when (problem is IOException or UnauthorizedAccessException) { return null; } // an older Windows, with its battery in the normal icon font
     }

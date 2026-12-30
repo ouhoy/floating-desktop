@@ -7,6 +7,21 @@ A floating dock and a top bar for Windows 11, in place of the normal taskbar.
 ![The top bar](docs/top-bar.png)
 ![The dock](docs/dock.png)
 
+## Download
+
+From the [latest release](https://github.com/ouhoy/floating-desktop/releases/latest):
+
+- **`FloatingDesktop-x64.exe`** for most PCs (Intel or AMD)
+- **`FloatingDesktop-arm64.exe`** for ARM PCs (Snapdragon, or Windows on a Mac with Apple silicon)
+
+It is one file with everything in it, and there is nothing to install: put it where you want to keep it and open it. The first start takes a few seconds longer, because the app unpacks itself into your temp folder (about 170 MB).
+
+The file is not signed, so Windows may show "Windows protected your PC". Choose "More info", then "Run anyway".
+
+You need Windows 11, version 22H2 or newer.
+
+## What it does
+
 **Dock:** Start, Task view, the apps pinned to your taskbar and everything that is open. Click an app to open it, bring it to the front or minimise it. Point at it for live previews. Right-click it for the same menu the taskbar has, including pin and unpin. The dock is only as wide as its icons: it grows when you open an app and shrinks when you close one. Drag an icon to give it another place. Hold a file over an app to bring its window to the front.
 
 **Top bar:** weather on the left. On the right: the icons of your apps, keyboard language, network, volume, battery, date and time. There is no arrow with hidden icons: they are all in the bar, and clicking or right-clicking one does what it does on the taskbar. Clicking the rest opens Windows' own panels, which drop down from the bar. Scrolling over the volume icon changes the volume.
@@ -40,6 +55,12 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download). On an ARM PC,
 ```
 dotnet build -c Release -p:Platform=x64 -o out
 out\FloatingDesktop.exe
+```
+
+To make the one-file version of the releases:
+
+```
+dotnet publish -c Release -p:Platform=x64 -p:PublishSingleFile=true -o release
 ```
 
 `out\FloatingDesktop.exe --check` tests the parts that can be tested without a screen, and writes the result to `%LOCALAPPDATA%\FloatingDesktop\check.txt`.
