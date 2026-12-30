@@ -140,3 +140,4 @@ GUID_TFCAT_TIP_KEYBOARD
 ImmDisableIME
 SC_CLOSE
 LCIDToLocaleName
+WindowFromPoint

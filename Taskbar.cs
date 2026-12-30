@@ -119,6 +119,9 @@ static class Taskbar
         catch (Exception problem) when (IsBusy(problem)) { } // the menu opens a little beside it
     }
 
+    /// Whether a click there goes to it.
+    public static bool IsAt(int x, int y) => PInvoke.GetAncestor(PInvoke.WindowFromPoint(new(x, y)), GET_ANCESTOR_FLAGS.GA_ROOT) == Window;
+
     /// Now and then it goes back by itself.
     public static void StayShifted()
     {

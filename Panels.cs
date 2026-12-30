@@ -116,15 +116,23 @@ static class Panels
             Focus(Taskbar.Window);
             await Task.Delay(8);
         }
-        int x = StartX();
+        int x = StartX(), y = DockTop + (int)(24 * Scale);
         await Task.Run(() => Taskbar.Shift(x));
         if (byKeys) App.Press(VK_LWIN, VK_X);
         else
-        {
-            while (PInvoke.GetAsyncKeyState((int)VK_LBUTTON) < 0 || PInvoke.GetAsyncKeyState((int)VK_RBUTTON) < 0) await Task.Delay(8); // the pointer would drag along what the user has just pressed
-            Taskbar.TakeClicks();
-            App.RightClick(x, DockTop + (int)(24 * Scale));
-        }
+            for (int i = 0; i < 10; i++)
+            {
+                while (PInvoke.GetAsyncKeyState((int)VK_LBUTTON) < 0 || PInvoke.GetAsyncKeyState((int)VK_RBUTTON) < 0) await Task.Delay(8); // the pointer would drag along what the user has just pressed
+                Taskbar.TakeClicks();
+                if (Taskbar.IsAt(x, y))
+                {
+                    asked = Environment.TickCount64;
+                    App.RightClick(x, y);
+                    break;
+                }
+                await Task.Delay(30); // Windows is still arranging the taskbar and has put it back
+                await Task.Run(() => Taskbar.Shift(x));
+            }
         while (menu.IsNull && Environment.TickCount64 - asked < 1500)
         {
             Taskbar.StayShifted();
