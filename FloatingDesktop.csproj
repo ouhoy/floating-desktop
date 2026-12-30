@@ -17,6 +17,7 @@
     <Version>0.4.2</Version>
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <DefaultItemExcludes>$(DefaultItemExcludes);out\**;release\**;dist\**</DefaultItemExcludes> <!-- finished builds, or they end up inside the next one -->
   </PropertyGroup>
   <!-- One exe with everything in it, for the releases. Only then: a normal build does not start with these settings. -->
   <PropertyGroup Condition="'$(PublishSingleFile)' == 'true'">
