@@ -19,7 +19,7 @@ static class Panels
     /// In pixels: where the dock starts and the top bar ends.
     public static int DockTop, BarBottom;
     /// The middle of the dock's Start button.
-    public static int StartX;
+    public static Func<int> StartX = () => 0;
     public static double Scale = 1;
     /// A panel has opened or closed.
     public static Action<Kind, bool> Changed = (_, _) => { };
@@ -31,7 +31,6 @@ static class Panels
     static readonly Dictionary<HWND, RECT> before = []; // where Windows had them, for when the app quits
     static readonly HashSet<HWND> followed = [];
     static readonly SemaphoreSlim moving = new(1);
-    static (int X, int Y) shift, submenu; // of the Start button's right-click menu
     static int? menuX; // the middle of the icon that an app's menu belongs to
     static long asked, opened, moved; // when something was last asked to open, when something last did, and when the taskbar last changed sides
     static HWND menu, user, front; // the menu that is open, the window the user was in last, and what had the focus last, except for the bars
@@ -105,6 +104,39 @@ static class Panels
         }
         open();
     }
+
+    /// The right-click menu of Start. By the keys Windows and X it has a frame around its first line, and the letters in it work. For the mouse, Windows' own Start button comes under the dock's and gets the click.
+    public static void StartMenu(bool byKeys = false) => FromBottom(async () =>
+    {
+        // When the taskbar gets the focus it goes back to its own place, so that has to be over. Windows doesn't always give it the first time.
+        for (int i = 0; i < 20 && PInvoke.GetForegroundWindow() != Taskbar.Window; i++)
+        {
+            Focus(Taskbar.Window);
+            await Task.Delay(8);
+        }
+        int x = StartX();
+        await Task.Run(() => Taskbar.Shift(x));
+        if (byKeys) App.Press(VK_LWIN, VK_X);
+        else
+        {
+            Taskbar.TakeClicks();
+            App.RightClick(x, DockTop + (int)(24 * Scale));
+        }
+        while (menu.IsNull && Environment.TickCount64 - asked < 1500)
+        {
+            Taskbar.StayShifted();
+            await Task.Delay(8);
+        }
+        if (!byKeys)
+        {
+            Taskbar.Hide(); // can send it back to its own place, so not before the menu is in its place
+            Tray.GoInFront();
+        }
+        while (menu.IsNull && Environment.TickCount64 - asked < 1500 || Open(menu)) await Task.Delay(60); // or the next one, when it was asked for meanwhile
+        await moving.WaitAsync();
+        try { Taskbar.ShiftBack(); }
+        finally { moving.Release(); }
+    }, 0);
 
     /// The mouse is on the top bar. A taskbar that hides itself takes a moment to come out, and now a click doesn't have to wait for it.
     public static async void Prepare()
@@ -254,21 +286,9 @@ static class Panels
     static void PlacePopup(HWND window)
     {
         PInvoke.GetWindowRect(window, out RECT now);
-        if (now.Height > 200 * Scale)
-        {
-            menu = window;
-            int x = StartX - now.Width / 2, y = DockTop + (int)(6 * Scale) - now.Height; // part of the window is its shadow
-            if (now.left == x && now.top == y) return;
-            shift = (x - now.left, y - now.top);
-            PInvoke.SetWindowPos(window, default, x, y, 0, 0, Move);
-            if (menuX != null) App.Visit(StartX, y + (int)(7 * Scale)); // the mouse opened it, and after the keys Windows and X it has a frame around its first line until it sees the mouse
-        }
+        if (now.Height == 0) return; // just made: hidden now, a menu would stay so
+        if (now.Height > 200 * Scale) { if (now.top < DockTop - now.Height / 2) menu = window; } // it is at the taskbar first, then above it
         else if (!Open(menu) || ClassOf(menu) != Popup) PInvoke.ShowWindowAsync(window, SHOW_WINDOW_CMD.SW_HIDE);
-        else if (now.left != submenu.X || now.top != submenu.Y) // where Windows put it, not where this did
-        {
-            submenu = (now.left + shift.X, now.top + shift.Y);
-            PInvoke.SetWindowPos(window, default, submenu.X, submenu.Y, 0, 0, Move);
-        }
     }
 
     static string Program(uint id)
@@ -417,6 +437,7 @@ static unsafe class Keys
         static bool Down(VIRTUAL_KEY key) => PInvoke.GetAsyncKeyState((int)key) < 0;
         if (key is VK_LWIN or VK_RWIN)
         {
+            if (!down && !Down(key)) return true; // LetGo has said so already
             if (down && held == 0) alone = true;
             bool start = !down && alone && Taskbar.AtTop;
             held = down || start ? key : 0; // Windows doesn't know yet that it came up
@@ -433,12 +454,16 @@ static unsafe class Keys
         alone = false;
         if (key == taken) return true; // still held
         var number = key is >= VK_0 and <= VK_9 ? Number : null;
-        if (held == 0 || number == null && key is not (VK_A or VK_N or VK_K or VK_P) || Down(VK_CONTROL) || Down(VK_SHIFT) || Down(VK_MENU)) return false; // quick settings, notifications, cast, project
+        if (held == 0 || number == null && key is not (VK_A or VK_N or VK_K or VK_P or VK_X) || Down(VK_CONTROL) || Down(VK_SHIFT) || Down(VK_MENU)) return false; // quick settings, notifications, cast, project, the menu of Start
         taken = key;
+        if (key == VK_X)
+        {
+            LetGo(); // coming up while the menu of Start opens, it would close it
+            return main.TryEnqueue(() => Panels.StartMenu(byKeys: true));
+        }
         App.Press(VK_NONAME); // or Windows would open Start when the Windows key comes up
         if (number != null) return main.TryEnqueue(() => number(key == VK_0 ? 9 : key - VK_1));
-        main.TryEnqueue(() => Panels.FromTop(() => Shortcut(key)));
-        return true;
+        return main.TryEnqueue(() => Panels.FromTop(() => Shortcut(key)));
     }
 
     /// The Windows key and another one, also when the user still holds the first.

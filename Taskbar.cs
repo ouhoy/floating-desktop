@@ -38,6 +38,15 @@ static class Taskbar
         PInvoke.SetLayeredWindowAttributes(window, default, 0, LAYERED_WINDOW_ATTRIBUTES_FLAGS.LWA_ALPHA);
     }
 
+    /// Until Hide: still invisible, but in front of everything, and a click goes to it.
+    public static void TakeClicks()
+    {
+        var window = Window;
+        PInvoke.SetLayeredWindowAttributes(window, default, 1, LAYERED_WINDOW_ATTRIBUTES_FLAGS.LWA_ALPHA); // clicks go through one with nothing at all to see
+        PInvoke.SetWindowLong(window, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, PInvoke.GetWindowLong(window, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE) & ~(int)WINDOW_EX_STYLE.WS_EX_TRANSPARENT);
+        PInvoke.SetWindowPos(window, HWND.HWND_TOPMOST, 0, 0, 0, 0, SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE | SET_WINDOW_POS_FLAGS.SWP_NOSENDCHANGING);
+    }
+
     public static void Show()
     {
         var window = Window;
@@ -94,6 +103,35 @@ static class Taskbar
         }
         Show();
     }
+
+    static RECT? shifted;
+
+    /// Puts its Start button where the dock has one, until ShiftBack. Windows opens the menu of Start relative to that, and when the menu itself is moved, Windows pulls it back on every frame.
+    public static void Shift(int x)
+    {
+        try
+        {
+            if (Find(UIA_PROPERTY_ID.UIA_AutomationIdPropertyId, "StartButton") is not { } start || !PInvoke.GetWindowRect(Window, out RECT now)) return;
+            var button = start.CurrentBoundingRectangle;
+            Move(now.left + x - (button.left + button.right) / 2, Panels.DockTop);
+            if (PInvoke.GetWindowRect(Window, out now)) shifted = now;
+        }
+        catch (System.Runtime.InteropServices.COMException) { } // Explorer is busy: the menu opens a little beside it
+    }
+
+    /// Now and then it goes back by itself.
+    public static void StayShifted()
+    {
+        if (shifted is { } there && PInvoke.GetWindowRect(Window, out RECT now) && !now.Equals(there)) Move(there.left, there.top);
+    }
+
+    public static void ShiftBack()
+    {
+        if (PInvoke.GetWindowRect(Window, out RECT now) && now.Equals(shifted)) Move(0, PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CYSCREEN) - now.Height); // or Windows has moved it since
+        shifted = null;
+    }
+
+    static void Move(int x, int y) => PInvoke.SetWindowPos(Window, default, x, y, 0, 0, Panels.Move | SET_WINDOW_POS_FLAGS.SWP_NOSENDCHANGING); // it would say no
 
     static bool stuck; // an older Windows, without that setting
 

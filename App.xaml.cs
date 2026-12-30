@@ -6,6 +6,7 @@ using Windows.Win32.Foundation;
 using Windows.Win32.UI.Accessibility;
 using Windows.Win32.UI.Input.KeyboardAndMouse;
 using Windows.Win32.UI.WindowsAndMessaging;
+using static Windows.Win32.UI.Input.KeyboardAndMouse.MOUSE_EVENT_FLAGS;
 
 namespace FloatingDesktop;
 
@@ -138,20 +139,22 @@ public partial class App : Application
 
     internal static void Nudge() => Send(new INPUT { type = INPUT_TYPE.INPUT_MOUSE, Anonymous = { mi = { dwFlags = MOUSE_EVENT_FLAGS.MOUSEEVENTF_MOVE } } });
 
-    /// The pointer goes there and back at once, which nobody sees.
-    internal static void Visit(int x, int y)
+    /// The pointer goes there, clicks, and is back at once, which nobody sees.
+    internal static void RightClick(int x, int y)
     {
         PInvoke.GetCursorPos(out var from);
-        Send(To(x, y), To(from.X, from.Y));
-
-        static INPUT To(int x, int y) => new()
-        {
-            type = INPUT_TYPE.INPUT_MOUSE,
-            Anonymous = { mi = {
-                dx = (int)((x + 0.5) * 65536 / PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSCREEN)), dy = (int)((y + 0.5) * 65536 / PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CYSCREEN)),
-                dwFlags = MOUSE_EVENT_FLAGS.MOUSEEVENTF_MOVE | MOUSE_EVENT_FLAGS.MOUSEEVENTF_ABSOLUTE } },
-        };
+        var (down, up) = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_SWAPBUTTON) == 0 ? (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP) : (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP);
+        Send(Mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, x, y), Mouse(down), Mouse(up), Mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, from.X, from.Y));
     }
+
+    static INPUT Mouse(MOUSE_EVENT_FLAGS what, int x = 0, int y = 0) => new()
+    {
+        type = INPUT_TYPE.INPUT_MOUSE,
+        Anonymous = { mi = { dwFlags = what, dx = Across(x, SYSTEM_METRICS_INDEX.SM_CXSCREEN), dy = Across(y, SYSTEM_METRICS_INDEX.SM_CYSCREEN) } },
+    };
+
+    /// Windows counts 65536 steps across the screen.
+    static int Across(int pixel, SYSTEM_METRICS_INDEX size) => (int)((pixel + 0.5) * 65536 / PInvoke.GetSystemMetrics(size));
 
     internal static void Release(VIRTUAL_KEY key) => Send(Key(key, KEYBD_EVENT_FLAGS.KEYEVENTF_KEYUP));
 

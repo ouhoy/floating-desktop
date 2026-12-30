@@ -190,7 +190,8 @@ partial class Dock : Bar
         slots = [start, taskView];
         foreach (var button in slots) { icons.Children.Add(button); Watch(button); }
         start.Click += (_, _) => { preview.Close(); if (!Panels.WasOpen(Panels.Kind.Start)) Panels.FromBottom(() => App.Press(VIRTUAL_KEY.VK_LWIN)); };
-        start.RightTapped += (_, e) => { e.Handled = true; preview.Close(); Panels.FromBottom(() => App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_X), CentreOf(start)); };
+        start.RightTapped += (_, e) => { e.Handled = true; preview.Close(); Panels.StartMenu(); };
+        Panels.StartX = () => CentreOf(start);
         Panels.Changed += (kind, open) => { if (kind == Panels.Kind.Start) start.Hold(open); };
         taskView.Click += (_, _) => { preview.Close(); App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_TAB); };
 
@@ -357,7 +358,6 @@ partial class Dock : Bar
                 if (!first) button.Arrive(wait);
                 icons.Children.Add(button);
             }
-            Settle();
         }
 
         var front = Apps.Front();
@@ -407,7 +407,6 @@ partial class Dock : Bar
         double half = Settings.Now.DockIsWide ? wide / 2 - Gap : wide / 2 - left;
         plate.Resize(half, opening ? 0 : last, atOnce);
         Reach(half, opening || atOnce ? 0 : last + Motion.TravelTime);
-        Settle();
         return last + 175;
     }
 
@@ -428,12 +427,6 @@ partial class Dock : Bar
         double high = Size + Gap + 8, more = Settings.Now.DockMagnifies ? DockButton.PictureSize * Magnified : 0;
         int middle = ScreenWidth / 2, pixels = half == 0 ? 0 : (int)((half + 16 + (more > 0 ? DockButton.CellWidth : 0)) * Scale), bottom = (int)Math.Round(Room * Scale);
         PInvoke.SetWindowRgn(Handle, PInvoke.CreateRectRgn(middle - pixels, bottom - (int)Math.Ceiling((high + more) * Scale), middle + pixels, bottom), true);
-    }
-
-    void Settle()
-    {
-        root.UpdateLayout();
-        Panels.StartX = CentreOf(start);
     }
 
     /// The whole dock comes up from the edge of the screen.
