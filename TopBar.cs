@@ -162,6 +162,7 @@ partial class TopBar : Bar
         root.RequestedTheme = light ? ElementTheme.Light : ElementTheme.Dark;
         if (shownPicture != "") weather.Visibility = Settings.Now.BarShowsWeather ? Visibility.Visible : Visibility.Collapsed;
         SetHiding(Settings.Now.BarHides);
+        ticks = 0; // another look at the wallpaper in two seconds, because Windows fades to a new one
         Tick();
         OnWallpaper();
     }
@@ -170,7 +171,7 @@ partial class TopBar : Bar
 
     public void Show(Taskbar.Contents contents)
     {
-        if (contents.Weather.FindIndex(Weather.IsTemperature) is var at and >= 0 && at + 1 < contents.Weather.Count) ShowWeather(contents.Weather[at], contents.Weather[at + 1]);
+        if (Weather.Read(contents.Weather) is var (temperature, words)) ShowWeather(temperature, words);
 
         List<Taskbar.StatusIcon> group = [], single = [];
         Taskbar.StatusIcon? news = null;
@@ -339,7 +340,8 @@ partial class TopBar : Bar
 
     void Remember()
     {
-        Settings.Now.BarOrder = Dock.Ordered(Settings.Now.BarOrder, [.. row.Order.Select(one => one.Name)]);
+        var gone = Settings.Now.BarOrder?.TakeLast(100).ToList(); // some apps give their icon another number every time
+        Settings.Now.BarOrder = Dock.Ordered(gone, [.. row.Order.Select(one => one.Name)]);
         Settings.Now.Save(quietly: true);
     }
 

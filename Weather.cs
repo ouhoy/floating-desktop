@@ -9,7 +9,9 @@ static class Weather
     const string Source = "https://assets.msn.com/weathermapdata/1/static/weather/Icons/taskbar_v10/Condition_Card/";
     static readonly HttpClient web = new() { Timeout = TimeSpan.FromSeconds(15) };
 
-    public static bool IsTemperature(string text) => Regex.IsMatch(text, @"^[-−]?\d+\s?°[CF]?$");
+    /// From the button's name, like "Widgets 48°F Clear": on a small screen its texts are only "48°".
+    public static (string Temperature, string Words)? Read(string name) =>
+        Regex.Match(name, @"([-−]?\d+\s?°[CF]?)\s+(\S.*)$") is { Success: true } found ? (found.Groups[1].Value, found.Groups[2].Value.Trim()) : null;
 
     // ponytail: English words only; in other languages the picture falls back to the cloud. Add a table if someone needs it.
     public static string Picture(string words, bool night)

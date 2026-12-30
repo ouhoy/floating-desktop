@@ -24,7 +24,7 @@ static class Taskbar
     public record AppButton(string Id, string Name);
     /// One of the icons near the clock. Most are drawn with one or two characters of an icon font, on top of each other.
     public record StatusIcon(string Kind, string Name, string[] Text, uint? Colour);
-    public record Contents(List<AppButton> Apps, List<StatusIcon> Icons, List<string> Weather);
+    public record Contents(List<AppButton> Apps, List<StatusIcon> Icons) { public string Weather = ""; }
 
     const int SeeThrough = (int)(WINDOW_EX_STYLE.WS_EX_LAYERED | WINDOW_EX_STYLE.WS_EX_TRANSPARENT);
 
@@ -124,7 +124,7 @@ static class Taskbar
             ask.AddProperty(UIA_PROPERTY_ID.UIA_AutomationIdPropertyId);
             ask.TreeScope = TreeScope.TreeScope_Subtree;
             ask.TreeFilter = automation.Value.RawViewCondition;
-            var contents = new Contents([], [], []);
+            var contents = new Contents([], []);
             Walk(automation.Value.ElementFromHandleBuildCache(Window, ask), contents);
             return contents.Apps.Count + contents.Icons.Count == 0 ? null : contents;
         }
@@ -135,12 +135,12 @@ static class Taskbar
     {
         string id = element.CachedAutomationId.ToString(), kind = element.CachedClassName.ToString(), name = element.CachedName.ToString();
         if (id.StartsWith("Appid: ")) contents.Apps.Add(new(id["Appid: ".Length..], name));
-        if (id is "SystemTrayIcon" or "WidgetsButton")
+        if (id == Widgets) { contents.Weather = name; return; }
+        if (id == "SystemTrayIcon")
         {
             var texts = new List<IUIAutomationElement>();
             Texts(element, texts);
             var words = texts.Select(text => text.CachedName.ToString()).ToArray();
-            if (id == Widgets) { contents.Weather.AddRange(words); return; }
             uint? colour = null;
             if (words.Length == 2 && Fonts.IsBattery(words[1])) colour = Colour(texts[1]);
             contents.Icons.Add(new(kind.Split('.')[^1], name, words, colour));

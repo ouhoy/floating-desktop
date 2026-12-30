@@ -302,8 +302,12 @@ partial class Dock : Bar
 
     async void Draw(DockButton app)
     {
-        int pixels = (int)Math.Round(DockButton.PictureSize * Scale * (Settings.Now.DockMagnifies ? 1 + Magnified : 1));
-        if (await Apps.Icon(app.Id, pixels, light) is { } picture) app.Draw(picture);
+        for (int tries = 0; tries < 5; tries++)
+        {
+            int pixels = (int)Math.Round(DockButton.PictureSize * Scale * (Settings.Now.DockMagnifies ? 1 + Magnified : 1));
+            if (await Apps.Icon(app.Id, pixels, light) is { } picture) { app.Draw(picture); return; }
+            await Task.Delay(1000); // Windows can be too busy to give it, and an app without an icon would leave a gap in the dock
+        }
     }
 
     /// The taskbar's own list: pinned apps and open ones, in its order.
