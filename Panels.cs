@@ -121,6 +121,7 @@ static class Panels
         if (byKeys) App.Press(VK_LWIN, VK_X);
         else
         {
+            while (PInvoke.GetAsyncKeyState((int)VK_LBUTTON) < 0 || PInvoke.GetAsyncKeyState((int)VK_RBUTTON) < 0) await Task.Delay(8); // the pointer would drag along what the user has just pressed
             Taskbar.TakeClicks();
             App.RightClick(x, DockTop + (int)(24 * Scale));
         }
@@ -155,13 +156,17 @@ static class Panels
     /// A mouse button went down on the top bar or the dock. As with the real taskbar, that closes whatever is open, and the focus goes back to the window the user was in. own: a menu of the bars' own that is open.
     public static unsafe void Dismiss(object? own)
     {
-        shut = [.. panels.Where(panel => Open(panel.Key)).Select(panel => (object)panel.Value).Distinct()];
+        var open = panels.Where(panel => Open(panel.Key)).ToList();
+        shut = [.. open.Select(panel => (object)panel.Value).Distinct()];
         if (own != null) shut.Add(own);
         if (Open(front) && !IsUsers(front) && Tray.IconOf(ProcessOf(front)) is { } icon) shut.Add(icon);
 
         var now = PInvoke.GetForegroundWindow();
         if (ProcessOf(now) == Environment.ProcessId) { if (own == null) Focus(Back); return; } // the click has just taken it from a panel, or a menu of our own closes now
-        if (!IsUsers(now)) { Focus(Back); return; }
+        panels.TryGetValue(now, out var focused);
+        var unaware = open.Where(panel => !panels.ContainsKey(now) || panel.Value != focused).ToList();
+        foreach (var (window, _) in unaware) Focus(window); // a panel closes when it loses the focus, so it needs to have it first
+        if (unaware.Count > 0 || !IsUsers(now)) { Focus(Back); return; }
         var state = new GUITHREADINFO { cbSize = (uint)sizeof(GUITHREADINFO) };
         PInvoke.GetGUIThreadInfo(PInvoke.GetWindowThreadProcessId(now, null), &state);
         bool menuOpen = (state.flags & (GUITHREADINFO_FLAGS.GUI_INMENUMODE | GUITHREADINFO_FLAGS.GUI_POPUPMENUMODE | GUITHREADINFO_FLAGS.GUI_SYSTEMMENUMODE)) != 0
@@ -293,7 +298,11 @@ static class Panels
         if (!followed.Add(window)) return;
         Changed(kind, true);
         await Task.Delay(100);
-        if (kind == Kind.Quick && Open(window) && IsUsers(PInvoke.GetForegroundWindow())) Focus(window); // or it wouldn't notice a click elsewhere
+        for (int i = 0; i < 10 && Open(window) && IsUsers(PInvoke.GetForegroundWindow()); i++) // or it wouldn't notice a click elsewhere
+        {
+            Focus(window);
+            await Task.Delay(50);
+        }
         while (Open(window)) await Task.Delay(60);
         followed.Remove(window);
         if (!IsOpen(kind)) Changed(kind, false);

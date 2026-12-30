@@ -133,19 +133,24 @@ static class Taskbar
 
     static void Move(int x, int y) => PInvoke.SetWindowPos(Window, default, x, y, 0, 0, Panels.Move | SET_WINDOW_POS_FLAGS.SWP_NOSENDCHANGING); // it would say no
 
-    static bool stuck; // an older Windows, without that setting
+    static int? misses = 0; // until it has worked once. An older Windows doesn't have that setting, but a busy one is only late.
 
     /// Takes a few hundredths of a second.
     public static async Task MoveTo(int edge)
     {
-        if (stuck) return;
+        if (misses == 3) return;
         Edge = edge;
         for (int i = 0; i < 100; i++)
         {
-            if (AtTop == (edge == Top)) { Tray.GoInFront(); return; }
+            if (AtTop == (edge == Top))
+            {
+                if (AtTop) misses = null;
+                Tray.GoInFront();
+                return;
+            }
             await Task.Delay(5);
         }
-        stuck = true;
+        misses++;
         Edge = Bottom;
     }
 
