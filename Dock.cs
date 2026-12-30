@@ -57,6 +57,8 @@ static class Motion
 /// What the icons lie on: acrylic with an edge and a shadow. All of it follows one number, half its width, and Windows' compositor animates that together with the icons, however busy this app is.
 partial class Plate : Grid
 {
+    const float Room = 16; // for the shadow
+
     readonly CompositionPropertySet shape;
     readonly CompositionColorBrush edge;
     double half;
@@ -78,12 +80,12 @@ partial class Plate : Grid
         {
             var line = make.CreateRoundedRectangleGeometry();
             line.CornerRadius = new(round - inset);
-            Follow(line, "Offset", $"Vector2(shape.Middle - shape.Half + {inset}, {inset})");
+            Follow(line, "Offset", $"Vector2(shape.Middle - shape.Half + {inset + Room}, {inset + Room})");
             Follow(line, "Size", $"Vector2(Max(0, 2 * (shape.Half - {inset})), {height - 2 * inset})");
             var drawn = make.CreateSpriteShape(line);
             (drawn.StrokeBrush, drawn.StrokeThickness) = (paint, 1);
             var visual = make.CreateShapeVisual();
-            visual.RelativeSizeAdjustment = Vector2.One;
+            (visual.RelativeSizeAdjustment, visual.Size, visual.Offset) = (Vector2.One, new(2 * Room), new(-Room, -Room, 0)); // it cuts off what is outside of it
             visual.Shapes.Add(drawn);
             return visual;
         }
@@ -91,11 +93,7 @@ partial class Plate : Grid
         var all = make.CreateContainerVisual();
         all.RelativeSizeAdjustment = Vector2.One;
         for (int ring = 0; ring < 10; ring++) // the shadow: each line around the dock is a little fainter
-        {
-            var line = Outline(-ring - 0.5f, make.CreateColorBrush(Windows.UI.Color.FromArgb((byte)(0.22 * (10 - ring) * (10 - ring)), 0, 0, 0)));
-            line.Offset = new(0, 2, 0);
-            all.Children.InsertAtBottom(line);
-        }
+            all.Children.InsertAtBottom(Outline(-ring - 0.5f, make.CreateColorBrush(Windows.UI.Color.FromArgb((byte)(0.22 * (10 - ring) * (10 - ring)), 0, 0, 0))));
         Border under = new(), over = new();
         ElementCompositionPreview.SetElementChildVisual(under, all);
         Children.Add(under);
