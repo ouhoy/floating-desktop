@@ -18,7 +18,7 @@ public partial class App : Application
     TopBar? top;
     Dock? dock;
     Preview? preview;
-    bool reading, again;
+    bool reading, again, taskbarHides;
     int seconds, oldScale;
 
     public App()
@@ -56,18 +56,21 @@ public partial class App : Application
         soon = DispatcherQueue.GetForCurrentThread().CreateTimer();
         soon.Interval = TimeSpan.FromMilliseconds(60);
         soon.IsRepeating = false;
-        soon.Tick += (_, _) => { dock.Refresh(); top.OnWallpaper(); Refresh(); };
+        soon.Tick += (_, _) => { dock.Refresh(); Refresh(); };
         clock = DispatcherQueue.GetForCurrentThread().CreateTimer();
         clock.Interval = TimeSpan.FromSeconds(1);
         clock.Tick += (_, _) =>
         {
+            clock.Interval = TimeSpan.FromMilliseconds(1005 - DateTime.Now.Millisecond); // right after the second changes
             top.Tick();
             if (++seconds % 3 == 0) Refresh();
             oldScale = top.HasOldScale ? oldScale + 1 : 0;
             if (oldScale == 2) Quit(startAgain: true); // new windows are the only way to the new scale
         };
         clock.Start();
+        Settings.Changed += OnChoices;
         OnSettings();
+        OnChoices();
         Refresh();
     }
 
@@ -101,8 +104,18 @@ public partial class App : Application
     {
         dock?.SetLight(Light);
         preview?.SetLight(Light);
-        top?.OnWallpaper();
+        top?.OnChoices();
     }
+
+    /// The user changed something in the app's panel.
+    void OnChoices()
+    {
+        top!.OnChoices();
+        dock!.OnChoices();
+        if (taskbarHides != Settings.Now.DockHides) Taskbar.HidesItself = taskbarHides = Settings.Now.DockHides; // or the invisible taskbar would keep the place clear
+    }
+
+    public void OpenSettings() => top!.OpenSettings();
 
     public void Quit(bool startAgain = false)
     {
@@ -113,8 +126,7 @@ public partial class App : Application
         top!.Release();
         dock!.Release();
         if (startAgain) Environment.Exit(Program.Again); // the guard does the rest
-        Taskbar.Show();
-        Taskbar.Edge = Program.Edge;
+        Taskbar.GiveBack();
         Environment.Exit(0); // Exit() leaves the program running without windows
     }
 

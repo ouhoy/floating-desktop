@@ -1,14 +1,19 @@
-using System.Globalization;
+using System.Numerics;
 using System.Text.RegularExpressions;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Gdi;
+using Windows.Win32.Storage.Xps;
 using Windows.Win32.UI.Input.KeyboardAndMouse;
 
 namespace FloatingDesktop;
@@ -16,52 +21,68 @@ namespace FloatingDesktop;
 /// Weather on the left; the apps' icons, the status icons and the time on the right, straight on the wallpaper.
 partial class TopBar : Bar
 {
-    const double Height = 48; // the taskbar's: that spends moments up here, invisibly, and must not take more of the screen than this bar
+    public const double Height = 32; // as on a MacBook
     const double Space = 9; // on both sides of everything, which makes the same 18 between any two icons
+    const double Above = 4; // and below: how much smaller a button's plate is than the bar. The mouse can still go all the way to the edge of the screen.
 
     readonly Grid root;
+    readonly SystemBackdropElement glass;
+    readonly TaskbarAcrylic acrylic = new();
+    readonly Border line = new() { Height = 1, VerticalAlignment = VerticalAlignment.Bottom, Style = (Style)App.Current.Resources["BarLine"] };
     readonly Preview preview;
-    readonly Button weather, status, time, bell;
-    readonly StackPanel right, tray = Row(), others = Row(), icons = Row();
-    readonly Image picture = new() { Width = 20, Height = 20 };
-    readonly TextBlock degrees = Words(FontWeights.Medium), sky = Words(FontWeights.Normal), clock = Words(FontWeights.Medium);
+    readonly Button weather, status, time, bell, own;
+    readonly StackPanel right, icons = new() { Orientation = Orientation.Horizontal };
+    readonly Row row = new(); // what the user can put in another order
+    readonly Border dot = new() { Width = 6, Height = 6, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, -3, 11), Visibility = Visibility.Collapsed, Style = (Style)App.Current.Resources["NewsDot"] };
+    readonly Image picture = new() { Width = 18, Height = 18 };
+    readonly TextBlock degrees = Words(FontWeights.SemiBold), sky = Words(FontWeights.Normal), clock = Words(FontWeights.SemiBold);
     readonly Dictionary<Tray.Item, (Button Button, byte[] Drawn, ElementTheme Theme)> apps = [];
+    readonly Dictionary<string, Button> others = []; // the keyboard language, a microphone in use, ...
     readonly SolidColorBrush cutOut = new(); // the wallpaper's colour, for the letters on the keyboard badge
     string shownPicture = "", shownIcons = "", shownOthers = "";
     int ticks;
+    bool light;
 
     public TopBar(Preview preview) : base("Top bar", PInvoke.ABE_TOP, Height)
     {
         this.preview = preview;
-        degrees.Margin = new Thickness(8, 0, 8, 2);
-        weather = Part("Weather", new StackPanel { Orientation = Orientation.Horizontal, Children = { picture, degrees, sky } }, _ => App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_W));
+        degrees.Margin = new Thickness(6, 0, 7, 1);
+        weather = Part("Weather", new StackPanel { Orientation = Orientation.Horizontal, Children = { picture, degrees, sky } }, () => Toggle(Panels.Kind.Widgets, () => App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_W)), new(Dock.Gap - Space, Above, 0, Above));
         weather.HorizontalAlignment = HorizontalAlignment.Left;
+        weather.Visibility = Visibility.Collapsed;
 
-        status = Part("Quick settings", icons, x => Panels.FromTop(x, () => App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_A)));
+        status = Part("Quick settings", icons, () => Toggle(Panels.Kind.Quick, Panels.OpenQuick));
         ((Border)status.Content).Padding = default; // every icon in it brings its own
         status.PointerWheelChanged += (_, e) => App.Press(e.GetCurrentPoint(status).Properties.MouseWheelDelta > 0 ? VIRTUAL_KEY.VK_VOLUME_UP : VIRTUAL_KEY.VK_VOLUME_DOWN); // as on the taskbar
-        void Notifications(int x) => Panels.FromTop(x, () => App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_N));
-        time = Part("Calendar and notifications", clock, Notifications);
-        bell = Part("Notifications", Symbol("\uEA8F"), Notifications);
-        foreach (var hidden in new[] { weather, bell }) hidden.Visibility = Visibility.Collapsed;
+        void Notices() => Toggle(Panels.Kind.Notices, Panels.OpenNotices);
+        // The words end 12 from the edge of the screen, exactly above the dock's edge.
+        time = Part("Calendar and notifications", clock, Notices, new(0, Above, Dock.Gap - Space, Above));
+        bell = Part("Notifications", Symbol("\uEA8F"), Notices);
+        bell.Visibility = Visibility.Collapsed;
+        own = Part("Floating Desktop", new Grid { Children = { Symbol("\uE90E"), dot } }, OpenSettings);
+        foreach (var (part, name) in new[] { (own, "own"), (status, "status") }) Movable(part, name);
+        Sort();
 
-        right = Row();
-        right.HorizontalAlignment = HorizontalAlignment.Right;
-        foreach (var part in new FrameworkElement[] { tray, others, status, bell, time }) { right.Children.Add(part); part.SizeChanged += (_, _) => Fit(); }
+        right = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        foreach (var part in new FrameworkElement[] { row, bell, time }) { right.Children.Add(part); part.SizeChanged += (_, _) => Fit(); }
         weather.SizeChanged += (_, _) => Fit();
         right.LayoutUpdated += (_, _) => { foreach (var (item, app) in apps) item.Place = PlaceOf(app.Button); };
         right.ActualThemeChanged += (_, _) => ShowTray();
-        // The words end 12 from the edge of the screen, exactly above the dock's edge.
-        root = new Grid { Padding = new Thickness(Dock.Gap - Space, 0, Dock.Gap - Space, 0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), Children = { weather, right } };
+        glass = new() { SystemBackdrop = acrylic };
+        root = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), Children = { glass, line, weather, right } };
         root.RightTapped += (_, e) => Menu(root, e.GetPosition(root));
+        root.PointerEntered += (_, _) => Panels.Prepare();
+        Pressable(root);
         Content = root;
         Typography.SetNumeralAlignment(clock, FontNumeralAlignment.Tabular); // or the icons would move a little every time the minute changes
-        Tick();
+        Panels.Changed += (kind, open) =>
+        {
+            foreach (var part in kind switch { Panels.Kind.Quick => [status], Panels.Kind.Notices => new[] { time, bell }, Panels.Kind.Widgets => [weather], _ => [] }) Hold(part, open);
+        };
+        OnChoices();
     }
 
-    static StackPanel Row() => new() { Orientation = Orientation.Horizontal };
-
-    static TextBlock Words(Windows.UI.Text.FontWeight weight) => new() { FontFamily = Fonts.Text, FontSize = 14, FontWeight = weight, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 2) /* capitals exactly level with the icons */ };
+    static TextBlock Words(Windows.UI.Text.FontWeight weight) => new() { FontFamily = Fonts.Text, FontSize = 13, FontWeight = weight, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 1) /* capitals exactly level with the icons */ };
 
     static TextBlock Symbol(string symbol) => new()
     {
@@ -69,27 +90,59 @@ partial class TopBar : Bar
         HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsTextScaleFactorEnabled = false,
     };
 
-    /// click gets the middle of the button, in pixels.
-    Button Part(string name, FrameworkElement content, Action<int> click)
+    /// inset: how much smaller the plate behind it is than what the mouse can click.
+    Button Part(string name, FrameworkElement content, Action click, Thickness? inset = null)
     {
+        var around = inset ?? new(0, Above, 0, Above);
         // The plate behind a button is the button's own background, so the content brings the space around it.
-        var button = new Button { Content = new Border { Padding = new Thickness(Space, 0, Space, 0), Child = content }, Height = 40, Padding = default, CornerRadius = new CornerRadius(4), Style = (Style)App.Current.Resources["TaskbarButton"] };
+        var button = new Button { Content = new Border { Padding = new Thickness(Space, 0, Space, 0), Margin = around, CornerRadius = new CornerRadius(4), Child = content }, Height = Height, Padding = around, CornerRadius = new CornerRadius(4), Style = (Style)App.Current.Resources["TaskbarButton"] };
         AutomationProperties.SetName(button, name);
-        button.Click += (_, _) => { preview.Close(); click(CentreOf(button)); };
-        button.PointerEntered += (_, _) => { if (button != status) preview.Hover(new(button, button.Tag as string ?? name, [], "", CentreOf(button), Below: true)); };
+        button.Click += (_, _) => { preview.Close(); if (!dragging) click(); };
+        button.PointerEntered += (_, _) => { if (button != status && !dragging) preview.Hover(new(button, button.Tag as string ?? name, [], "", CentreOf(button), Below: true)); };
         button.PointerExited += (_, _) => preview.Leave();
         return button;
     }
 
-    protected override void OnPlaced(RECT where) => Panels.BarBottom = where.bottom;
+    static void Toggle(Panels.Kind kind, Action open) { if (!Panels.WasOpen(kind)) open(); }
+
+    /// The plate behind a button stays as long as what it opened.
+    static void Hold(Button part, bool on) => ((Border)part.Content).Style = on ? (Style)App.Current.Resources["HeldPlate"] : null;
+
+    protected override RECT Body => new(0, 0, ScreenWidth, Panels.BarBottom);
+
+    protected override void OnAway(bool away) => PInvoke.SetWindowRgn(Handle, away ? PInvoke.CreateRectRgn(0, 0, 0, 0) : default, true);
+
+    protected override void OnPlaced(RECT where)
+    {
+        Panels.BarBottom = where.bottom;
+        if (root != null) OnWallpaper();
+    }
 
     public void Tick()
     {
-        string text = DateTime.Now.ToString("ddd d MMM  HH:mm");
+        var choices = Settings.Now;
+        var now = DateTime.Now;
+        string text = now.ToString((choices.ClockShowsDate ? "ddd d MMM  " : "") + (choices.ClockHas12Hours ? "h:mm" : "HH:mm") + (choices.ClockShowsSeconds ? ":ss" : "") + (choices.ClockHas12Hours ? " tt" : ""));
         if (clock.Text != text) clock.Text = text;
-        time.Tag = DateTime.Now.ToString("D");
-        if (ticks++ % 10 == 1) OnWallpaper();
+        time.Tag = now.ToString("D");
+        if (ticks++ % 10 == 1) OnWallpaper(); // a slide show changes it without a word
+        if (ticks % 3600 == 20) ShowNews();
     }
+
+    /// The user changed something in the app's panel, or Windows went from light to dark.
+    public void OnChoices()
+    {
+        light = App.Light;
+        acrylic.Light = light;
+        glass.Visibility = line.Visibility = Settings.Now.BarIsBlurred ? Visibility.Visible : Visibility.Collapsed;
+        root.RequestedTheme = light ? ElementTheme.Light : ElementTheme.Dark;
+        if (shownPicture != "") weather.Visibility = Settings.Now.BarShowsWeather ? Visibility.Visible : Visibility.Collapsed;
+        SetHiding(Settings.Now.BarHides);
+        Tick();
+        OnWallpaper();
+    }
+
+    protected override bool Busy => base.Busy || dragging || Panels.IsOpen(Panels.Kind.Quick) || Panels.IsOpen(Panels.Kind.Notices);
 
     public void Show(Taskbar.Contents contents)
     {
@@ -116,22 +169,38 @@ partial class TopBar : Bar
             {
                 var cell = Draw(icon);
                 string label = icon.Name[(icon.Name.IndexOf(' ') + 1)..]; // without the leading "Network", "Volume" or "Power"
-                cell.PointerEntered += (_, _) => preview.Hover(new(cell, label, [], "", CentreOf(cell), Below: true)); // each icon has its own label, as on the taskbar
+                cell.PointerEntered += (_, _) => { if (!dragging) preview.Hover(new(cell, label, [], "", CentreOf(cell), Below: true)); }; // each icon has its own label, as on the taskbar
                 icons.Children.Add(cell);
             }
         }
-        if (All(single) != shownOthers)
+        if (All(single) != shownOthers && !dragging)
         {
             shownOthers = All(single);
-            others.Children.Clear();
+            foreach (string gone in others.Keys.Except(single.Select(NameOf)).ToList())
+            {
+                row.Children.Remove(others[gone]);
+                others.Remove(gone);
+            }
             foreach (var icon in single)
             {
-                var button = Part(icon.Name.Replace("Tray Input Indicator ", ""), IsSymbol(icon.Text[0]) ? Symbol(icon.Text[^1]) : Badge(Letters(icon.Text)), x => Panels.FromTop(x, () => _ = Taskbar.Press(icon.Name), byTaskbar: true));
-                button.PointerEntered += (_, _) => Panels.Prepare();
-                others.Children.Add(button);
+                bool keyboard = NameOf(icon) == Language;
+                if (!others.TryGetValue(NameOf(icon), out var button))
+                {
+                    others[NameOf(icon)] = button = Part(icon.Name, new Grid(), () => { });
+                    button.Click += (_, _) => { if (!dragging) { if (keyboard) OpenKeyboards(button); else _ = Taskbar.Press((string)button.DataContext); } };
+                    Movable(button, NameOf(icon));
+                }
+                button.DataContext = icon.Name;
+                button.Tag = keyboard ? icon.Name["Tray Input Indicator ".Length..].Split("\n\n")[0] : icon.Name;
+                AutomationProperties.SetName(button, (string)button.Tag);
+                ((Border)button.Content).Child = IsSymbol(icon.Text[0]) ? Symbol(icon.Text[^1]) : Badge(Letters(icon.Text));
             }
+            Sort();
         }
     }
+
+    const string Language = "language";
+    static string NameOf(Taskbar.StatusIcon icon) => icon.Name.StartsWith("Tray Input Indicator ") ? Language : icon.Text[0];
 
     static bool IsSymbol(string text) => text.Length == 1 && text[0] is >= '\uE000' and <= '\uF8FF';
 
@@ -146,7 +215,7 @@ partial class TopBar : Bar
             else if (icon.Colour is { } colour && Tint(colour) is { } tint) ((TextBlock)cell.Children[1]).Style = (Style)App.Current.Resources[tint];
         }
         if (icon.Text.FirstOrDefault(text => !IsSymbol(text)) is not { } percentage) { cell.ColumnSpacing = 0; return cell; }
-        var words = Words(FontWeights.Medium);
+        var words = Words(FontWeights.SemiBold);
         words.Text = percentage;
         Grid.SetColumn(words, 1);
         cell.Children.Add(words);
@@ -163,35 +232,37 @@ partial class TopBar : Bar
     /// The keyboard language: letters cut out of a small plate.
     Border Badge(string letters) => new()
     {
-        MinWidth = 22, Height = 16, CornerRadius = new CornerRadius(5), Padding = new Thickness(4, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center, Style = (Style)App.Current.Resources["Badge"],
-        Child = new TextBlock { Text = letters, FontFamily = Fonts.Text, FontSize = 12, FontWeight = FontWeights.Bold, Foreground = cutOut, IsTextScaleFactorEnabled = false, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, letters[0] is >= '\u0590' and < '\u0800' ? -3 : -1, 0, 0) /* Arabic letters reach further down */ },
+        MinWidth = 21, Height = 15, CornerRadius = new CornerRadius(4.5), Padding = new Thickness(4, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center, Style = (Style)App.Current.Resources["Badge"],
+        Child = new TextBlock { Text = letters, FontFamily = Fonts.Text, FontSize = 11.5, FontWeight = FontWeights.Bold, Foreground = cutOut, IsTextScaleFactorEnabled = false, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, letters[0] is >= '\u0590' and < '\u0800' ? -3 : -1, 0, 0) /* Arabic letters reach further down */ },
     };
 
-    /// As short as on a Mac: "ENG" is "A", "FRA" is "FR". Two keyboards for one language ("ENG" above "UK") show the country, and other scripts keep their own sign.
+    /// "ENG" is "A" and "FRA" is "FR", as on a Mac. Two keyboards for one language ("ENG" above "UK") show the country, and other scripts keep their own sign.
     public static string Letters(string[] text)
     {
         if (text.Length > 1 && text[1].Length < 4) return text[1];
-        if (text[0] == "ENG") return "A";
         bool Is(string name) => name.Equals(text[0], StringComparison.OrdinalIgnoreCase);
-        return CultureInfo.GetCultures(CultureTypes.NeutralCultures).FirstOrDefault(language => Is(language.ThreeLetterISOLanguageName) || Is(language.ThreeLetterWindowsLanguageName))?.TwoLetterISOLanguageName.ToUpperInvariant() ?? text[0];
+        return System.Globalization.CultureInfo.GetCultures(System.Globalization.CultureTypes.NeutralCultures).FirstOrDefault(language => Is(language.ThreeLetterISOLanguageName) || Is(language.ThreeLetterWindowsLanguageName)) is { } known ? Keyboards.Sign(known) : text[0];
     }
 
-    /// The icons that apps put near the clock, the newest on the left.
+    /// The icons that apps put near the clock.
     public void ShowTray()
     {
+        if (dragging) return;
         var items = Tray.Items;
+        bool changed = false;
         foreach (var gone in apps.Keys.Except(items).ToList())
         {
-            tray.Children.Remove(apps[gone].Button);
+            row.Children.Remove(apps[gone].Button);
             if (preview.For?.Owner == apps[gone].Button) preview.Close();
-            apps.Remove(gone);
+            changed = apps.Remove(gone);
         }
         foreach (var item in items)
         {
             if (!apps.TryGetValue(item, out var app))
             {
                 app = (NewButton(item), [], default);
-                tray.Children.Insert(0, app.Button);
+                Movable(app.Button, item.Name);
+                changed = true;
             }
             if (app.Button.Tag as string != item.Tip) { app.Button.Tag = item.Tip; AutomationProperties.SetName(app.Button, item.Tip); }
             if (app.Drawn != item.Pixels || app.Theme != right.ActualTheme)
@@ -201,15 +272,17 @@ partial class TopBar : Bar
             }
             apps[item] = app;
         }
+        if (changed) Sort();
         Fit();
     }
 
     Button NewButton(Tray.Item item)
     {
         long last = 0;
-        void Tell(params uint[] events) => Panels.FromTop(0, () => Tray.Tell(item, events)); // many apps look where the taskbar is and open next to it
-        var button = Part(item.Tip, new Image { Width = 16, Height = 16 }, _ =>
+        void Tell(params uint[] events) => Tray.Tell(item, events);
+        var button = Part(item.Tip, new Image { Width = 16, Height = 16 }, () =>
         {
+            if (Panels.WasOpen(item)) return;
             bool twice = Environment.TickCount64 - last < PInvoke.GetDoubleClickTime();
             last = twice ? 0 : Environment.TickCount64;
             if (twice) Tell(PInvoke.WM_LBUTTONDBLCLK, PInvoke.WM_LBUTTONUP); else Tell(PInvoke.WM_LBUTTONDOWN, PInvoke.WM_LBUTTONUP, Tray.Select);
@@ -224,56 +297,210 @@ partial class TopBar : Bar
     /// When there is no room for all the apps' icons, the leftmost ones go, like on a Mac.
     void Fit()
     {
-        double room = root.ActualWidth - weather.ActualWidth - right.Children.Cast<FrameworkElement>().Where(part => part != tray).Sum(part => part.ActualWidth) - 40;
+        var icons = row.Order.Where(part => apps.Values.Any(app => app.Button == part)).ToList();
+        double room = root.ActualWidth - weather.ActualWidth - right.Children.Cast<FrameworkElement>().Sum(part => part.ActualWidth) + icons.Sum(icon => icon.ActualWidth) - 40;
         int most = (int)(room / (16 + 2 * Space));
-        for (int i = 0; i < tray.Children.Count; i++) tray.Children[i].Visibility = tray.Children.Count - i <= most ? Visibility.Visible : Visibility.Collapsed;
+        for (int i = 0; i < icons.Count; i++) icons[i].Visibility = icons.Count - i <= most ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// The user's own order. Without one: the apps' icons, the newest on the left, this app's, the others, and the status icons.
+    void Sort()
+    {
+        var all = Tray.Items.Reverse().Where(apps.ContainsKey).Select(item => apps[item].Button).Append(own).Concat(others.Values).Append(status);
+        if (Settings.Now.BarOrder is { } order) all = all.OrderBy(part => order.IndexOf(part.Name)); // a new one goes on the left
+        row.Order = [.. all];
+        row.InvalidateMeasure();
+    }
+
+    bool dragging;
+
+    /// It can be dragged to another place in the bar. The others make room while it moves.
+    void Movable(Button part, string name)
+    {
+        part.Name = name;
+        row.Children.Add(part);
+        ElementCompositionPreview.SetIsTranslationEnabled(part, true);
+        double grip = 0;
+        bool held = false;
+        void On(RoutedEvent what, Action<PointerRoutedEventArgs> act) => part.AddHandler(what, new PointerEventHandler((_, e) => act(e)), true); // a button keeps these for itself otherwise
+        double X(PointerRoutedEventArgs e) => e.GetCurrentPoint(row).Position.X;
+        On(UIElement.PointerPressedEvent, e => { if (!dragging && e.GetCurrentPoint(part).Properties.IsLeftButtonPressed) (held, grip) = (true, X(e) - part.ActualOffset.X); });
+        On(UIElement.PointerMovedEvent, e =>
+        {
+            if (!held) return;
+            double x = X(e) - grip;
+            if (!dragging)
+            {
+                if (Math.Abs(x - part.ActualOffset.X) < 5) return;
+                dragging = true;
+                preview.Close();
+                Canvas.SetZIndex(part, 1);
+                Hold(part, true);
+                foreach (var other in row.Order.Where(other => other != part)) Motion.Glide(ElementCompositionPreview.GetElementVisual(other), 333, 0, Motion.Stop);
+            }
+            x = Math.Clamp(x, 0, row.ActualWidth - part.ActualWidth);
+            for (int at = row.Order.IndexOf(part); row.Swap(at, x, part.ActualWidth) is { } to; at = to) row.UpdateLayout();
+            part.Translation = new Vector3((float)(x - part.ActualOffset.X), 0, 0);
+        });
+        foreach (var let in new[] { UIElement.PointerReleasedEvent, UIElement.PointerCanceledEvent, UIElement.PointerCaptureLostEvent }) On(let, _ =>
+        {
+            if (!held) return;
+            held = false;
+            if (!dragging) return;
+            Settings.Now.BarOrder = Dock.Ordered(Settings.Now.BarOrder, [.. row.Order.Select(one => one.Name)]);
+            Settings.Now.Save();
+            Drop(part);
+        });
+    }
+
+    async void Drop(Button part)
+    {
+        part.TranslationTransition = new Vector3Transition { Duration = Motion.Time(200) };
+        part.Translation = default;
+        Hold(part, false);
+        await Task.Delay(Motion.Time(350));
+        part.TranslationTransition = null;
+        Canvas.SetZIndex(part, 0);
+        foreach (var other in row.Order) ElementCompositionPreview.GetElementVisual(other).ImplicitAnimations = null;
+        dragging = false;
+        ShowTray(); // what changed meanwhile
+    }
+
+    /// Under a button, with that button's plate, and gone when the mouse goes down on the same button again.
+    void OpenBelow(FlyoutBase what, Button under)
+    {
+        if (Panels.WasOpen(under)) return;
+        what.Opening += (_, _) => Hold(under, true);
+        what.Closed += (_, _) => Hold(under, false);
+        Show(what, under);
+    }
+
+    void OpenKeyboards(Button under)
+    {
+        string now = ((string)under.DataContext)["Tray Input Indicator ".Length..];
+        var all = Keyboards.All();
+        var menu = new MenuFlyout();
+        foreach (var keyboard in all)
+        {
+            bool twins = all.Count(other => other.Language == keyboard.Language) > 1;
+            bool active = now.StartsWith(keyboard.Language) && (!twins || now.Contains(keyboard.Keys));
+            var item = new ToggleMenuFlyoutItem { Text = twins ? $"{keyboard.Language}, {keyboard.Keys}" : keyboard.Language, IsChecked = active, KeyboardAcceleratorTextOverride = keyboard.Sign };
+            item.Click += (_, _) => keyboard.Use();
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(Item("Emoji and symbols", "\uE76E", () => After(menu, () => App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_OEM_PERIOD))));
+        menu.Items.Add(Item("Keyboard settings", "\uE713", () => Open("ms-settings:regionlanguage")));
+        OpenBelow(menu, under);
+    }
+
+    public void OpenSettings()
+    {
+        OpenBelow(new Flyout { Content = new SettingsPanel() }, own);
+        ShowNews();
+    }
+
+    /// A dot on the app's icon when there is a new version.
+    async void ShowNews()
+    {
+        await Update.Check(now: false);
+        dot.Visibility = Update.Found == null ? Visibility.Collapsed : Visibility.Visible;
+        own.Tag = Update.Found == null ? null : $"Floating Desktop {Update.Found} is here";
     }
 
     async void ShowWeather(string temperature, string words)
     {
         (degrees.Text, sky.Text) = (temperature, words);
-        weather.Visibility = Visibility.Visible;
         // ponytail: night from the clock, not the real sunset; good enough to choose between a sun and a moon.
         string wanted = Weather.Picture(words, DateTime.Now.Hour is < 7 or >= 19);
         if (wanted == shownPicture) return;
+        weather.Visibility = Settings.Now.BarShowsWeather ? Visibility.Visible : Visibility.Collapsed;
         shownPicture = wanted;
         if (await Weather.Load(wanted) is { } drawing) picture.Source = drawing; else shownPicture = "";
     }
 
-    /// Dark text on a light wallpaper, white text on a dark one, for each side by itself.
-    public void OnWallpaper()
+    /// Dark words on a light wallpaper, white ones on a dark one, for each side by itself. On glass they go with Windows' own light or dark mode.
+    public async void OnWallpaper()
     {
         if (!AppWindow.IsVisible) return;
-        // The bar's own words are in the picture too, so it takes a clear difference to change their colour. Otherwise a grey wallpaper would make them flicker.
-        static ElementTheme Theme(Windows.UI.Color behind, ElementTheme now) => Brightness(behind) > (now == ElementTheme.Light ? 0.48 : 0.62) ? ElementTheme.Light : ElementTheme.Dark;
-        int left = (int)(Math.Max(140, weather.ActualWidth) * Scale), side = (int)(Math.Max(280, right.ActualWidth) * Scale);
-        weather.RequestedTheme = Theme(Wallpaper(0, left), weather.RequestedTheme);
-        var colour = Wallpaper(ScreenWidth - side, side);
+        double wide = ScreenWidth / Scale;
+        int left = (int)(Math.Max(140, weather.ActualWidth) / wide * Samples) + 1, side = (int)(Math.Max(280, right.ActualWidth) / wide * Samples) + 1;
+        int height = (int)(Height * Scale);
+        var colours = Settings.Now.BarIsBlurred ? null : await Task.Run(() => Wallpaper(ScreenWidth, height)); // it asks another program
+        var glass = light ? Windows.UI.Color.FromArgb(255, 243, 243, 243) : Windows.UI.Color.FromArgb(255, 32, 32, 32);
+        ElementTheme Theme(Windows.UI.Color behind, ElementTheme now) => Brightness(behind) > (now == ElementTheme.Light ? 0.5 : 0.58) ? ElementTheme.Light : ElementTheme.Dark; // it takes a clear difference to change
+        weather.RequestedTheme = Theme(colours == null ? glass : Average(colours[..left]), weather.RequestedTheme);
+        var colour = colours == null ? glass : Average(colours[^side..]);
         right.RequestedTheme = Theme(colour, right.RequestedTheme);
         double dim = right.RequestedTheme == ElementTheme.Light ? 1 : Math.Min(1, 0.35 / Math.Max(0.01, Brightness(colour))); // easy to read on the white plate
-        var letters = Windows.UI.Color.FromArgb(255, (byte)(colour.R * dim), (byte)(colour.G * dim), (byte)(colour.B * dim));
-        if (Math.Abs(letters.R - cutOut.Color.R) + Math.Abs(letters.G - cutOut.Color.G) + Math.Abs(letters.B - cutOut.Color.B) > 30) cutOut.Color = letters; // a mouse on the bar changes the average a little
+        cutOut.Color = Windows.UI.Color.FromArgb(255, (byte)(colour.R * dim), (byte)(colour.G * dim), (byte)(colour.B * dim));
     }
 
     static double Brightness(Windows.UI.Color colour) => (0.299 * colour.R + 0.587 * colour.G + 0.114 * colour.B) / 255;
 
-    /// The average colour of a part of the bar.
-    unsafe Windows.UI.Color Wallpaper(int left, int width)
+    static Windows.UI.Color Average(Windows.UI.Color[] colours) => Windows.UI.Color.FromArgb(255, (byte)colours.Average(one => one.R), (byte)colours.Average(one => one.G), (byte)colours.Average(one => one.B));
+
+    const int Samples = 64;
+
+    /// The wallpaper behind the bar, from left to right, as the desktop's own window draws it: without the bar's words and without other windows. Null if it can't be read.
+    static unsafe Windows.UI.Color[]? Wallpaper(int width, int height)
     {
         var screen = PInvoke.GetDC(default);
-        var memory = PInvoke.CreateCompatibleDC(screen);
-        var small = PInvoke.CreateCompatibleBitmap(screen, 16, 1);
-        var old = PInvoke.SelectObject(memory, new HGDIOBJ(small.Value));
-        PInvoke.SetStretchBltMode(memory, STRETCH_BLT_MODE.HALFTONE);
-        PInvoke.StretchBlt(memory, 0, 0, 16, 1, screen, left, 0, width, (int)(Height * Scale), ROP_CODE.SRCCOPY);
-        PInvoke.SelectObject(memory, old);
-        var info = new BITMAPINFO { bmiHeader = { biSize = (uint)sizeof(BITMAPINFOHEADER), biWidth = 16, biHeight = -1, biPlanes = 1, biBitCount = 32 } };
-        var bits = new byte[64];
-        fixed (byte* first = bits) PInvoke.GetDIBits(memory, small, 0, 1, first, &info, DIB_USAGE.DIB_RGB_COLORS);
-        PInvoke.DeleteObject(new HGDIOBJ(small.Value));
-        PInvoke.DeleteDC(memory);
+        HDC whole = PInvoke.CreateCompatibleDC(screen), small = PInvoke.CreateCompatibleDC(screen);
+        HBITMAP strip = PInvoke.CreateCompatibleBitmap(screen, width, height), tiny = PInvoke.CreateCompatibleBitmap(screen, Samples, 1);
+        HGDIOBJ before = PInvoke.SelectObject(whole, new HGDIOBJ(strip.Value)), beforeSmall = PInvoke.SelectObject(small, new HGDIOBJ(tiny.Value));
+        const uint everything = 2; // PW_RENDERFULLCONTENT
+        bool drawn = PInvoke.PrintWindow(PInvoke.GetShellWindow(), whole, (PRINT_WINDOW_FLAGS)everything);
+        PInvoke.SetStretchBltMode(small, STRETCH_BLT_MODE.HALFTONE);
+        PInvoke.StretchBlt(small, 0, 0, Samples, 1, whole, 0, 0, width, height, ROP_CODE.SRCCOPY);
+        PInvoke.SelectObject(small, beforeSmall);
+        PInvoke.SelectObject(whole, before);
+        var info = new BITMAPINFO { bmiHeader = { biSize = (uint)sizeof(BITMAPINFOHEADER), biWidth = Samples, biHeight = -1, biPlanes = 1, biBitCount = 32 } };
+        var bits = new byte[Samples * 4];
+        fixed (byte* first = bits) PInvoke.GetDIBits(small, tiny, 0, 1, first, &info, DIB_USAGE.DIB_RGB_COLORS);
+        foreach (var picture in new[] { strip, tiny }) PInvoke.DeleteObject(new HGDIOBJ(picture.Value));
+        foreach (var memory in new[] { whole, small }) PInvoke.DeleteDC(memory);
         PInvoke.ReleaseDC(default, screen);
-        byte Average(int part) => (byte)Enumerable.Range(0, 16).Average(i => bits[i * 4 + part]);
-        return Windows.UI.Color.FromArgb(255, Average(2), Average(1), Average(0));
+        return drawn ? [.. Enumerable.Range(0, Samples).Select(i => Windows.UI.Color.FromArgb(255, bits[i * 4 + 2], bits[i * 4 + 1], bits[i * 4]))] : null;
+    }
+}
+
+/// Things next to each other, in an order that can change while one of them is dragged.
+partial class Row : Panel
+{
+    public List<FrameworkElement> Order = [];
+
+    protected override Size MeasureOverride(Size room)
+    {
+        double width = 0;
+        foreach (var part in Order)
+        {
+            part.Measure(new(double.PositiveInfinity, room.Height));
+            width += part.DesiredSize.Width;
+        }
+        return new(width, TopBar.Height);
+    }
+
+    protected override Size ArrangeOverride(Size size)
+    {
+        double x = 0;
+        foreach (var part in Order)
+        {
+            part.Arrange(new(x, 0, part.DesiredSize.Width, size.Height));
+            x += part.DesiredSize.Width;
+        }
+        return size;
+    }
+
+    /// Something of this width is dragged to x. When it covers more than half of a neighbour, they change places. Returns its new place.
+    public int? Swap(int at, double x, double width)
+    {
+        int? to = null;
+        if (at > 0 && Order[at - 1] is var left && x < left.ActualOffset.X + left.ActualWidth / 2) to = at - 1;
+        else if (at < Order.Count - 1 && Order[at + 1] is var next && x + width > next.ActualOffset.X + next.ActualWidth / 2) to = at + 1;
+        if (to is not { } other) return null;
+        (Order[at], Order[other]) = (Order[other], Order[at]);
+        InvalidateArrange();
+        return to;
     }
 }

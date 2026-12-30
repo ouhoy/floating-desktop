@@ -6,6 +6,8 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.Win32;
 using Windows.Win32.Foundation;
@@ -23,10 +25,29 @@ abstract unsafe class Overlay : Window
     public readonly HWND Handle;
     readonly SUBCLASSPROC onMessage;
 
-    /// Like the taskbar, these windows must leave the focus with the app the user is in, and WinUI's buttons take it on every click. Only a menu of our own needs it.
-    public static bool MayTakeFocus;
+    /// These windows leave the focus with the app the user is in, though WinUI's buttons try to take it on every click. Only a menu of our own needs it,
+    /// and a panel or a menu of another program, because those close when they lose the focus.
+    public static bool MayTakeFocus
+    {
+        get => mayTakeFocus;
+        set
+        {
+            if (value == mayTakeFocus) return;
+            mayTakeFocus = value;
+            foreach (var window in all) window.Activate(value);
+        }
+    }
+    static bool mayTakeFocus;
+    static readonly List<Overlay> all = [];
+
+    void Activate(bool may)
+    {
+        var style = (WINDOW_EX_STYLE)PInvoke.GetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE) & ~WINDOW_EX_STYLE.WS_EX_NOACTIVATE;
+        PInvoke.SetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, (int)(may ? style : style | WINDOW_EX_STYLE.WS_EX_NOACTIVATE));
+    }
+
     static readonly HOOKPROC filter = (code, w, l) =>
-        !MayTakeFocus && (uint)code is PInvoke.HCBT_ACTIVATE or PInvoke.HCBT_SETFOCUS && PInvoke.GetWindowThreadProcessId(new HWND((nint)w.Value), null) == PInvoke.GetCurrentThreadId() ? new LRESULT(1) : PInvoke.CallNextHookEx(default, code, w, l);
+        !mayTakeFocus && (uint)code is PInvoke.HCBT_ACTIVATE or PInvoke.HCBT_SETFOCUS && PInvoke.GetWindowThreadProcessId(new HWND((nint)w.Value), null) == PInvoke.GetCurrentThreadId() ? new LRESULT(1) : PInvoke.CallNextHookEx(default, code, w, l);
     static SafeHandle? filtering;
 
     /// The middle of something in the window, in pixels from the left edge of the screen.
@@ -64,6 +85,8 @@ abstract unsafe class Overlay : Window
         Set(DWMWINDOWATTRIBUTE.DWMWA_BORDER_COLOR, 0xFFFFFFFE); // none
         BlackIsClear(Handle);
 
+        all.Add(this);
+
         onMessage = (window, message, w, l, _, _) => OnMessage(message, w, l) is { } answer ? new LRESULT(answer) : PInvoke.DefSubclassProc(window, message, w, l);
         PInvoke.SetWindowSubclass(Handle, onMessage, 1, 0);
         PInvoke.SetWindowPos(Handle, default, 0, 0, 0, 0, SET_WINDOW_POS_FLAGS.SWP_FRAMECHANGED | SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
@@ -88,24 +111,29 @@ abstract unsafe class Overlay : Window
     }
 }
 
-/// A strip along the top or bottom of the screen that other windows keep clear of.
-abstract unsafe class Bar : Overlay
+/// A strip along the top or bottom of the screen that other windows keep clear of. Or it hides until the mouse comes to that edge, and leaves the screen to them.
+abstract class Bar : Overlay
 {
     static readonly uint Changed = PInvoke.RegisterWindowMessage("FloatingDesktopBar"), TaskbarCreated = PInvoke.RegisterWindowMessage("TaskbarCreated");
 
     readonly uint edge;
-    readonly double thickness;
     readonly uint firstDpi;
+    readonly double room;
+    double thickness;
     RECT place;
     bool placing;
 
-    protected Bar(string title, uint edge, double thickness) : base(title)
+    /// room: how high the window is, if that is more than what other windows keep clear of.
+    protected Bar(string title, uint edge, double thickness, double room = 0) : base(title)
     {
-        (this.edge, this.thickness, firstDpi) = (edge, thickness, PInvoke.GetDpiForWindow(Taskbar.Window));
+        (this.edge, this.thickness, this.room, firstDpi) = (edge, thickness, Math.Max(room, thickness), PInvoke.GetDpiForWindow(Taskbar.Window));
         Reserve();
+        watch = DispatcherQueue.CreateTimer();
+        watch.Interval = TimeSpan.FromMilliseconds(60);
+        watch.Tick += (_, _) => Watch();
     }
 
-    APPBARDATA Data() => new() { cbSize = (uint)sizeof(APPBARDATA), hWnd = Handle, uCallbackMessage = Changed, uEdge = edge };
+    unsafe APPBARDATA Data() => new() { cbSize = (uint)sizeof(APPBARDATA), hWnd = Handle, uCallbackMessage = Changed, uEdge = edge };
 
     void Reserve()
     {
@@ -127,57 +155,182 @@ abstract unsafe class Bar : Overlay
         if (!placing) placing = DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, Place);
     }
 
-    void Place()
+    protected void Place()
     {
         placing = false;
-        int size = (int)Math.Round(thickness * Scale);
+        int size = (int)Math.Round(room * Scale), kept = hides ? 0 : (int)Math.Round(thickness * Scale);
         var data = Data();
-        var want = edge == PInvoke.ABE_TOP ? new RECT(0, 0, ScreenWidth, size) : new RECT(0, ScreenHeight - size, ScreenWidth, ScreenHeight);
-        data.rc = want;
+        RECT Strip(int height) => edge == PInvoke.ABE_TOP ? new RECT(0, 0, ScreenWidth, height) : new RECT(0, ScreenHeight - height, ScreenWidth, ScreenHeight);
+        var keep = data.rc = Strip(kept);
         PInvoke.SHAppBarMessage(PInvoke.ABM_QUERYPOS, ref data); // the invisible taskbar already keeps part of the bottom clear
-        if (edge == PInvoke.ABE_TOP) data.rc.bottom = want.bottom; else data.rc.top = Math.Min(want.top, data.rc.bottom);
+        if (edge == PInvoke.ABE_TOP) data.rc.bottom = keep.bottom; else data.rc.top = Math.Min(keep.top, data.rc.bottom);
         if (!data.rc.Equals(place))
         {
             place = data.rc;
             PInvoke.SHAppBarMessage(PInvoke.ABM_SETPOS, ref data);
         }
+        var want = Strip(size);
         AppWindow.MoveAndResize(new(want.left, want.top, want.Width, want.Height));
         OnPlaced(want);
     }
 
     protected virtual void OnPlaced(RECT where) { }
 
+    protected void Resize(double thickness)
+    {
+        if (this.thickness == thickness) return;
+        this.thickness = thickness;
+        Place();
+    }
+
+    // Hiding.
+
+    readonly DispatcherQueueTimer watch;
+    bool hides, onlyForWindows;
+    int waited; // how often in a row the mouse was where the bar should change
+    /// It is out of the screen now.
+    protected bool Away { get; private set; }
+
+    /// Whether it leaves the screen to the windows, always or only when one of them needs the place.
+    protected void SetHiding(bool on, bool onlyForWindows = false)
+    {
+        this.onlyForWindows = onlyForWindows;
+        if (hides != on)
+        {
+            hides = on;
+            Place();
+        }
+        if (on) watch.Start(); else { watch.Stop(); if (Away) Come(); }
+    }
+
+    /// Something of it is in use, so it must stay.
+    protected virtual bool Busy => Shown != null;
+    /// Where it is when it isn't away, in pixels.
+    protected abstract RECT Body { get; }
+
+    void Watch()
+    {
+        if (!AppWindow.IsVisible) return; // an app fills the screen
+        PInvoke.GetCursorPos(out var mouse);
+        var body = Body;
+        bool there = mouse.X >= body.left && mouse.X < body.right && (edge == PInvoke.ABE_TOP ? mouse.Y < body.bottom : mouse.Y >= body.top);
+        bool touches = edge == PInvoke.ABE_TOP ? mouse.Y <= 0 : mouse.Y >= ScreenHeight - 1;
+        bool wanted = Busy || (Away ? touches : there) || onlyForWindows && !InTheWay(body);
+        if (wanted != Away) { waited = 0; return; }
+        if (++waited < (wanted ? 2 : 6) && !Busy) return; // not when the mouse only passes by
+        waited = 0;
+        if (Away) Come(); else Go();
+    }
+
+    static bool InTheWay(RECT body)
+    {
+        var front = PInvoke.GetForegroundWindow();
+        return Apps.HasButton(front) && !PInvoke.IsIconic(front) && PInvoke.GetWindowRect(front, out RECT window)
+            && window.left < body.right && window.right > body.left && window.top < body.bottom && window.bottom > body.top;
+    }
+
+    protected void Come()
+    {
+        Away = false;
+        OnAway(false);
+        Slide(250, (Motion.Stop, 0, Out), (Motion.Stop, 1, 0));
+    }
+
+    async void Go()
+    {
+        Away = true;
+        Slide(200, (Motion.Fall, 1, Out));
+        await Task.Delay(Motion.Time(200));
+        if (Away) OnAway(true);
+    }
+
+    /// Clicks go to the window behind while it is away.
+    protected abstract void OnAway(bool away);
+
+    float Out => (float)(edge == PInvoke.ABE_TOP ? -thickness : thickness);
+
+    /// The whole bar moves in from the edge of the screen, or out.
+    void Slide(double ms, params ((System.Numerics.Vector2, System.Numerics.Vector2) Curve, float At, float Y)[] stops)
+    {
+        ElementCompositionPreview.SetIsTranslationEnabled(Content, true);
+        Motion.Jump(ElementCompositionPreview.GetElementVisual(Content), ms, 0, stops);
+    }
+
+    // Menus of its own.
+
+    /// The one that is open, and what it belongs to.
+    protected static FlyoutBase? Shown { get; private set; }
+    static FrameworkElement? shownFor;
+
+    /// Whatever is open closes when the mouse goes down on the bar.
+    protected static void Pressable(FrameworkElement root) => root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) =>
+    {
+        Panels.Dismiss(Shown == null ? null : shownFor);
+        Shown?.Hide();
+    }), true);
+
+    protected static MenuFlyoutItem Item(string text, string symbol, Action click)
+    {
+        var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = symbol } };
+        item.Click += (_, _) => click();
+        return item;
+    }
+
+    protected static void Open(string address) => _ = Windows.System.Launcher.LaunchUriAsync(new Uri(address));
+
+    /// When the menu is closed and the user's window has the focus again.
+    protected void After(FlyoutBase menu, Action act) => menu.Closed += (_, _) => DispatcherQueue.TryEnqueue(() => act());
+
+    /// Where it is, or at a point in it.
+    protected unsafe void Show(FlyoutBase what, FrameworkElement on, Windows.Foundation.Point? at = null)
+    {
+        var theme = App.Light ? ElementTheme.Light : ElementTheme.Dark; // what it opens from can have other colours, because of the wallpaper
+        Style Look(Type kind) => new(kind) { BasedOn = (Style)App.Current.Resources[$"Default{kind.Name}Style"], Setters = { new Setter(FrameworkElement.RequestedThemeProperty, theme) } };
+        if (what is MenuFlyout menu) menu.MenuFlyoutPresenterStyle = Look(typeof(MenuFlyoutPresenter));
+        else if (what is Flyout panel) (panel.FlyoutPresenterStyle, panel.SystemBackdrop) = (Look(typeof(FlyoutPresenter)), new Microsoft.UI.Xaml.Media.DesktopAcrylicBackdrop());
+        what.ShouldConstrainToRootBounds = false;
+        what.Placement = edge == PInvoke.ABE_BOTTOM ? FlyoutPlacementMode.Top : what is Flyout ? FlyoutPlacementMode.Bottom : FlyoutPlacementMode.BottomEdgeAlignedLeft;
+        what.OverlayInputPassThroughElement = Content;
+        var user = PInvoke.GetForegroundWindow();
+        what.Closed += (_, _) =>
+        {
+            if (Shown == what) (Shown, MayTakeFocus) = (null, false);
+            uint process;
+            PInvoke.GetWindowThreadProcessId(PInvoke.GetForegroundWindow(), &process);
+            if (process == Environment.ProcessId) Panels.Focus(user); // unless the user clicked on another window
+        };
+        (Shown, shownFor, MayTakeFocus) = (what, on, true);
+        Panels.Focus(Handle); // Windows only closes a menu on an outside click if its owner is in front
+        what.ShowAt(on, new FlyoutShowOptions { Position = at });
+    }
+
     /// A right-click on an empty part.
     protected void Menu(FrameworkElement on, Windows.Foundation.Point at)
     {
-        MenuFlyoutItem Item(string text, string symbol, Action click)
-        {
-            var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = symbol } };
-            item.Click += (_, _) => click();
-            return item;
-        }
-        var menu = new MenuFlyout { Placement = edge == PInvoke.ABE_TOP ? FlyoutPlacementMode.Bottom : FlyoutPlacementMode.Top };
+        var menu = new MenuFlyout();
         menu.Items.Add(Item("Task Manager", "\uE9D9", () => App.Press(VIRTUAL_KEY.VK_CONTROL, VIRTUAL_KEY.VK_SHIFT, VIRTUAL_KEY.VK_ESCAPE)));
-        menu.Items.Add(Item("Taskbar settings", "\uE713", () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:taskbar"))));
+        menu.Items.Add(Item("Show desktop", "\uE7F4", () => After(menu, () => App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_D))));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(Item("Dock and top bar settings", "\uE713", () => After(menu, App.Current.OpenSettings)));
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(Item("Quit and bring back the taskbar", "\uE7E8", () => App.Current.Quit()));
-        var user = PInvoke.GetForegroundWindow();
-        menu.Closed += (_, _) => { PInvoke.SetForegroundWindow(user); MayTakeFocus = false; };
-        MayTakeFocus = true;
-        PInvoke.SetForegroundWindow(Handle); // Windows only closes a menu on an outside click if its owner is in front
-        menu.ShowAt(on, new FlyoutShowOptions { Position = new(at.X, edge == PInvoke.ABE_TOP ? on.ActualHeight : Math.Min(at.Y, 8)) });
+        Show(menu, on, new(at.X, edge == PInvoke.ABE_TOP ? on.ActualHeight : Math.Min(at.Y, 8)));
     }
 
     /// The user chose another display scale and this window still has the old one. Windows is late to tell windows about it or doesn't at all, but the taskbar always has the new scale at once.
     public bool HasOldScale => PInvoke.GetDpiForWindow(Taskbar.Window) is var now && now != 0 && now != firstDpi && now != PInvoke.GetDpiForWindow(Handle);
 
+    /// An app fills the whole screen, a film or a game.
+    protected virtual void OnFullScreen(bool on) { if (on) AppWindow.Hide(); else AppWindow.Show(false); }
+
     protected override nint? OnMessage(uint message, WPARAM w, LPARAM l)
     {
         if (message == Changed && w.Value == PInvoke.ABN_POSCHANGED) PlaceSoon();
-        else if (message == Changed && w.Value == PInvoke.ABN_FULLSCREENAPP) { if (l.Value != 0) AppWindow.Hide(); else AppWindow.Show(false); }
+        else if (message == Changed && w.Value == PInvoke.ABN_FULLSCREENAPP) OnFullScreen(l.Value != 0);
         else if (message == TaskbarCreated) { Taskbar.Hide(); Reserve(); App.Current.Refresh(); } // Explorer restarted
         else if (message is PInvoke.WM_DISPLAYCHANGE or PInvoke.WM_DPICHANGED) PlaceSoon();
         else if (message == PInvoke.WM_SETTINGCHANGE) App.Current.OnSettings();
+        else if (message == PInvoke.WM_ENDSESSION && w.Value != 0) Taskbar.GiveBack(); // the user signs out
         return base.OnMessage(message, w, l);
     }
 }

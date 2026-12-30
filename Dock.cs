@@ -1,5 +1,6 @@
 using System.Numerics;
 using Microsoft.UI.Composition;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -54,34 +55,42 @@ static class Motion
     }
 }
 
-/// What the icons lie on: acrylic with an edge and a shadow. All of it follows one number, half its width, and Windows' compositor animates that together with the icons, however busy this app is.
+/// What the icons lie on: acrylic with an edge and a shadow. All of it follows a few numbers, most of all half its width, and Windows' compositor animates those together with the icons, however busy this app is.
 partial class Plate : Grid
 {
     const float Room = 16; // for the shadow
 
-    readonly CompositionPropertySet shape;
+    /// Half: half the width. X, Grow, Reach: where the mouse is, how much larger that makes the icons, and how far from it.
+    public CompositionPropertySet Shape { get; }
     readonly CompositionColorBrush edge;
+    readonly SystemBackdropElement[] glass = new SystemBackdropElement[2];
     double half;
 
-    public Plate(SystemBackdrop material, float height, float round)
+    /// Magnified icons push everything beside them away from the mouse. The exact amount is the area under the curve of their sizes, a cosine, so that nothing under the mouse itself ever moves.
+    public static string Pushed(string x, string grow) => $"({x} + {grow} * 0.5 * ({Near(x)} + shape.Reach / Pi * Sin(Pi * {Near(x)} / shape.Reach)))";
+    public static string Larger(string x) => $"(1 + shape.Grow * 0.5 * (1 + Cos(Pi * {Near(x)} / shape.Reach)))";
+    static string Near(string x) => $"Clamp({x} - shape.X, -shape.Reach, shape.Reach)";
+
+    public Plate(SystemBackdrop material)
     {
         var make = ElementCompositionPreview.GetElementVisual(this).Compositor;
-        shape = make.CreatePropertySet();
-        shape.InsertScalar("Half", 0);
-        shape.InsertScalar("Middle", 0);
-        SizeChanged += (_, e) => shape.InsertScalar("Middle", (float)e.NewSize.Width / 2);
+        Shape = make.CreatePropertySet();
+        foreach (string number in new[] { "Half", "Middle", "Height", "Round", "X", "Grow", "GrowEdges" }) Shape.InsertScalar(number, 0);
+        Shape.InsertScalar("Reach", 1);
+        SizeChanged += (_, e) => Shape.InsertScalar("Middle", (float)e.NewSize.Width / 2);
+        string left = Pushed("(shape.Middle - shape.Half)", "shape.GrowEdges"), right = Pushed("(shape.Middle + shape.Half)", "shape.GrowEdges");
         void Follow(CompositionObject what, string property, string formula)
         {
             var follow = make.CreateExpressionAnimation(formula);
-            follow.SetReferenceParameter("shape", shape);
+            follow.SetReferenceParameter("shape", Shape);
             what.StartAnimation(property, follow);
         }
         ShapeVisual Outline(float inset, CompositionBrush paint)
         {
             var line = make.CreateRoundedRectangleGeometry();
-            line.CornerRadius = new(round - inset);
-            Follow(line, "Offset", $"Vector2(shape.Middle - shape.Half + {inset + Room}, {inset + Room})");
-            Follow(line, "Size", $"Vector2(Max(0, 2 * (shape.Half - {inset})), {height - 2 * inset})");
+            Follow(line, "CornerRadius", $"Vector2(shape.Round - {inset}, shape.Round - {inset})");
+            Follow(line, "Offset", $"Vector2({left} + {inset + Room}, {inset + Room})");
+            Follow(line, "Size", $"Vector2(Max(0, {right} - {left} - {2 * inset}), Max(0, shape.Height - {2 * inset}))");
             var drawn = make.CreateSpriteShape(line);
             (drawn.StrokeBrush, drawn.StrokeThickness) = (paint, 1);
             var visual = make.CreateShapeVisual();
@@ -101,46 +110,60 @@ partial class Plate : Grid
         // The acrylic comes in a left and a right half, because only a whole piece of it can have round corners. They move apart and together, and each is cut off in the middle.
         for (int side = 0; side < 2; side++)
         {
-            var glass = new SystemBackdropElement { SystemBackdrop = material, CornerRadius = new CornerRadius(round) };
-            var half = new Grid { Children = { glass } };
-            var cut = make.CreateRectangleClip(0, 0, 0, height);
+            glass[side] = new SystemBackdropElement { SystemBackdrop = material };
+            var part = new Grid { Children = { glass[side] } };
+            var cut = make.CreateRectangleClip();
+            Follow(cut, "Bottom", "shape.Height");
             Follow(cut, side == 0 ? "Right" : "Left", "shape.Middle");
             if (side == 1) Follow(cut, "Right", "2 * shape.Middle");
-            var visual = ElementCompositionPreview.GetElementVisual(half);
+            var visual = ElementCompositionPreview.GetElementVisual(part);
             (visual.Clip, visual.BorderMode) = (cut, CompositionBorderMode.Soft);
-            ElementCompositionPreview.SetIsTranslationEnabled(glass, true);
-            Follow(ElementCompositionPreview.GetElementVisual(glass), "Translation.X", side == 0 ? "shape.Middle - shape.Half" : "shape.Half - shape.Middle");
-            Children.Add(half);
+            ElementCompositionPreview.SetIsTranslationEnabled(glass[side], true);
+            Follow(ElementCompositionPreview.GetElementVisual(glass[side]), "Translation.X", side == 0 ? left : $"{right} - 2 * shape.Middle");
+            Children.Add(part);
         }
         ElementCompositionPreview.SetElementChildVisual(over, Outline(0.5f, edge = make.CreateColorBrush()));
         Children.Add(over);
-        Height = height;
     }
 
     public bool Light { set => edge.Color = Windows.UI.Color.FromArgb((byte)(value ? 0x66 : 0x1A), 255, 255, 255); }
 
-    public void Resize(double half, double wait)
+    public void Fit(double height, double round)
+    {
+        Height = height;
+        Shape.InsertScalar("Height", (float)height);
+        Shape.InsertScalar("Round", (float)round);
+        foreach (var piece in glass) piece.CornerRadius = new CornerRadius(round);
+    }
+
+    public void Resize(double half, double wait, bool atOnce)
     {
         if (half == this.half) return;
-        if (this.half == 0) shape.InsertScalar("Half", (float)half);
-        else
-        {
-            var grow = shape.Compositor.CreateScalarKeyFrameAnimation();
-            grow.InsertKeyFrame(1, (float)half, shape.Compositor.CreateCubicBezierEasingFunction(Motion.Travel.A, Motion.Travel.B));
-            (grow.Duration, grow.DelayTime) = (Motion.Time(Motion.TravelTime), Motion.Time(wait));
-            shape.StartAnimation("Half", grow);
-        }
+        if (this.half == 0 || atOnce) Shape.InsertScalar("Half", (float)half);
+        else Animate("Half", (float)half, Motion.TravelTime, wait, Motion.Travel);
         this.half = half;
+    }
+
+    public void Animate(string number, float to, double ms, double wait, (Vector2 A, Vector2 B) curve)
+    {
+        var change = Shape.Compositor.CreateScalarKeyFrameAnimation();
+        change.InsertKeyFrame(1, to, Shape.Compositor.CreateCubicBezierEasingFunction(curve.A, curve.B));
+        (change.Duration, change.DelayTime) = (Motion.Time(ms), Motion.Time(wait));
+        Shape.StartAnimation(number, change);
     }
 }
 
-/// The floating taskbar at the bottom. It is as wide as its icons.
+/// The floating taskbar at the bottom, as wide as its icons or as the screen.
 partial class Dock : Bar
 {
-    public const double Gap = 12, Size = 64;
+    public const double Gap = 12, Largest = 2, Smallest = 0.75;
     const double Edge = 2; // with the space around a plate that makes 6, as above and below it
+    const double Magnified = 0.6; // how much larger the icon under the mouse gets
+    /// How large everything is compared to the taskbar: what the user chose, or less if there are too many icons for that.
+    public static double Times { get; private set; } = Settings.Now.DockSize;
+    public static double Size => 2 * Math.Round(32 * Times);
 
-    readonly Canvas icons = new() { Height = Size + Gap, VerticalAlignment = VerticalAlignment.Bottom }; // down to the edge of the screen, where the mouse ends up by itself
+    readonly Canvas icons = new() { VerticalAlignment = VerticalAlignment.Bottom }; // down to the edge of the screen, where the mouse ends up by itself
     readonly Grid root;
     readonly TaskbarAcrylic acrylic = new();
     readonly Plate plate;
@@ -161,19 +184,24 @@ partial class Dock : Bar
     bool dragging;
     DockButton? over; // a dragged file is on it
 
-    public Dock(Preview preview) : base("Dock", PInvoke.ABE_BOTTOM, Size + Gap + 8)
+    public Dock(Preview preview) : base("Dock", PInvoke.ABE_BOTTOM, Size + Gap + 8, Room)
     {
         this.preview = preview;
         slots = [start, taskView];
         foreach (var button in slots) { icons.Children.Add(button); Watch(button); }
-        start.Click += (_, _) => { preview.Close(); Panels.FromBottom(CentreOf(start), () => App.Press(VIRTUAL_KEY.VK_LWIN)); };
-        start.RightTapped += (_, e) => { e.Handled = true; preview.Close(); Panels.FromBottom(CentreOf(start), () => App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_X)); };
+        start.Click += (_, _) => { preview.Close(); if (!Panels.WasOpen(Panels.Kind.Start)) Panels.FromBottom(() => App.Press(VIRTUAL_KEY.VK_LWIN)); };
+        start.RightTapped += (_, e) => { e.Handled = true; preview.Close(); Panels.FromBottom(() => App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_X)); };
+        Panels.Changed += (kind, open) => { if (kind == Panels.Kind.Start) start.Hold(open); };
         taskView.Click += (_, _) => { preview.Close(); App.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_TAB); };
 
-        plate = new Plate(acrylic, (float)Size, 12) { Margin = new Thickness(0, 0, 0, Gap), VerticalAlignment = VerticalAlignment.Bottom };
+        plate = new Plate(acrylic) { Margin = new Thickness(0, 0, 0, Gap), VerticalAlignment = VerticalAlignment.Bottom };
         root = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), Children = { plate, icons }, Visibility = Visibility.Collapsed }; // until the first list of apps is here
         root.RightTapped += (_, e) => Menu(root, e.GetPosition(root));
+        root.PointerMoved += (_, e) => Magnify(e.GetCurrentPoint(root).Position.X);
+        root.PointerExited += (_, _) => Magnify(null);
+        Pressable(root);
         Content = root;
+        Fit();
         PInvoke.RegisterShellHookWindow(Handle);
     }
 
@@ -187,11 +215,73 @@ partial class Dock : Bar
     protected override void OnPlaced(RECT where)
     {
         Panels.Scale = Scale;
-        Panels.DockTop = where.bottom - (int)Math.Round((Size + Gap) * Scale);
         if (slots == null) return; // still being made
+        Panels.DockTop = where.bottom - (int)Math.Round((Size + Gap) * Scale);
         if (sharp != Scale) Pictures(); // the screen's scale changed
         Arrange();
     }
+
+    const double Room = 64 * Largest * (1 + Magnified / 2) + Gap; // the window is always as high as it could ever need
+
+    /// Everything in the size it should have now.
+    void Fit()
+    {
+        icons.Height = Size + Gap;
+        plate.Fit(Size, 12 * Math.Sqrt(Times));
+        plate.Shape.InsertScalar("Reach", (float)(DockButton.CellWidth * 2.5));
+        foreach (var button in slots) button.Fit(plate.Shape);
+        Panels.DockTop = ScreenHeight - (int)Math.Round((Size + Gap) * Scale);
+    }
+
+    /// The user changed something in the app's panel.
+    public void OnChoices()
+    {
+        Arrange(atOnce: true);
+        foreach (var button in slots) button.Magnifies = Settings.Now.DockMagnifies;
+        if (!Settings.Now.DockMagnifies) Magnify(null);
+        later ??= Later();
+        later.Stop();
+        later.Start();
+    }
+
+    DispatcherQueueTimer? later;
+
+    /// What is slow waits until the user is done with the slider: sharp pictures, and room for the dock beside every window.
+    DispatcherQueueTimer Later()
+    {
+        var timer = DispatcherQueue.CreateTimer();
+        (timer.Interval, timer.IsRepeating) = (TimeSpan.FromMilliseconds(250), false);
+        timer.Tick += (_, _) =>
+        {
+            if (drawn != (DockButton.PictureSize, Settings.Now.DockMagnifies)) Pictures();
+            Resize(Size + Gap + 8);
+            SetHiding(Settings.Now.DockHides, Settings.Now.DockHidesOnlyForWindows);
+        };
+        return timer;
+    }
+
+    (double Size, bool Magnified) drawn;
+    bool grown;
+
+    /// The icons near the mouse get larger, as on a Mac.
+    void Magnify(double? x)
+    {
+        bool grow = x != null && Settings.Now.DockMagnifies && !dragging;
+        if (grow) plate.Shape.InsertScalar("X", (float)x!);
+        if (grow == grown) return;
+        grown = grow;
+        float to = grow ? (float)Magnified : 0;
+        plate.Animate("Grow", to, grow ? 150 : 220, 0, Motion.Rise);
+        plate.Animate("GrowEdges", Settings.Now.DockIsWide ? 0 : to, grow ? 150 : 220, 0, Motion.Rise);
+    }
+
+    protected override bool Busy => base.Busy || dragging || over != null || calling.Count > 0 || preview.For?.Owner is DockButton || Panels.HasMenu || Panels.IsOpen(Panels.Kind.Start);
+
+    protected override RECT Body => new((int)(ScreenWidth / 2 - reach * Scale), Panels.DockTop, (int)(ScreenWidth / 2 + reach * Scale), ScreenHeight);
+
+    protected override void OnAway(bool away) { if (away) Region(0); else Region(reach); }
+
+    protected override void OnFullScreen(bool on) { if (!on || Settings.Now.DockHidesForFullScreen) base.OnFullScreen(on); }
 
     public void SetLight(bool value)
     {
@@ -203,7 +293,7 @@ partial class Dock : Bar
 
     void Pictures()
     {
-        sharp = Scale;
+        (sharp, drawn) = (Scale, (DockButton.PictureSize, Settings.Now.DockMagnifies));
         string end = light ? "" : "Dark";
         start.Draw((DataTemplate)App.Current.Resources["StartPicture" + end]);
         taskView.Draw((DataTemplate)App.Current.Resources["TaskViewPicture" + end]);
@@ -212,7 +302,7 @@ partial class Dock : Bar
 
     async void Draw(DockButton app)
     {
-        int pixels = (int)Math.Round(DockButton.PictureSize * Scale);
+        int pixels = (int)Math.Round(DockButton.PictureSize * Scale * (Settings.Now.DockMagnifies ? 1 + Magnified : 1));
         if (await Apps.Icon(app.Id, pixels, light) is { } picture) app.Draw(picture);
     }
 
@@ -291,9 +381,16 @@ partial class Dock : Bar
 
     /// Every icon goes to its place and the dock gets as wide as they need, one after the other like on the taskbar: where an icon comes, the farthest one makes room first; where one went, the nearest one moves up first.
     /// Returns how long to wait until there is room.
-    double Arrange(int at = -1, bool opening = false, bool dragged = false)
+    double Arrange(int at = -1, bool opening = false, bool dragged = false, bool atOnce = false)
     {
-        double wide = ScreenWidth / Scale, cell = Math.Min(DockButton.CellWidth, (wide - 2 * Gap - 2 * Edge) / slots.Count);
+        double wide = ScreenWidth / Scale, fits = Math.Min(Settings.Now.DockSize, (wide - 2 * Gap - 2 * Edge) / slots.Count / 60);
+        if (fits != Times)
+        {
+            Times = fits;
+            Fit();
+            if (!atOnce) DispatcherQueue.TryEnqueue(OnChoices); // another app made it too full: the rest as after a change of size by the user
+        }
+        double cell = DockButton.CellWidth;
         double left = Math.Round((wide - cell * slots.Count - 2 * Edge) / 2 * Scale) / Scale, last = 0;
         int far = at < 0 ? 0 : Math.Max(at, slots.Count - 1 - at);
         double step = Math.Min(17, 100.0 / Math.Max(1, far));
@@ -301,11 +398,11 @@ partial class Dock : Bar
         {
             double wait = at < 0 ? 0 : step * (opening ? far - Math.Abs(i - at) : i < at ? at - i - 1 : i - at);
             if (i != at || !opening) last = Math.Max(last, wait);
-            slots[i].Width = cell;
-            if (slots[i] != held || !dragging) slots[i].MoveTo(left + Edge + i * cell, wait, dragged);
+            if (slots[i] != held || !dragging) slots[i].MoveTo(left + Edge + i * cell, wait, dragged, atOnce);
         }
-        plate.Resize(wide / 2 - left, opening ? 0 : last);
-        Reach(wide / 2 - left, opening ? 0 : last + Motion.TravelTime);
+        double half = Settings.Now.DockIsWide ? wide / 2 - Gap : wide / 2 - left;
+        plate.Resize(half, opening ? 0 : last, atOnce);
+        Reach(half, opening || atOnce ? 0 : last + Motion.TravelTime);
         Settle();
         return last + 175;
     }
@@ -318,9 +415,15 @@ partial class Dock : Bar
         double before = reach;
         reach = half;
         if (half < before) await Task.Delay(Motion.Time(wait));
-        if (reach != half) return; // changed again meanwhile
-        int middle = ScreenWidth / 2, pixels = (int)((half + 16) * Scale); // with its shadow
-        PInvoke.SetWindowRgn(Handle, PInvoke.CreateRectRgn(middle - pixels, 0, middle + pixels, (int)Math.Ceiling((Size + Gap + 8) * Scale)), true);
+        if (reach == half && !Away) Region(half); // not when it changed again meanwhile
+    }
+
+    void Region(double half)
+    {
+        // With its shadow, and room above for magnified icons.
+        double high = Size + Gap + 8, more = Settings.Now.DockMagnifies ? DockButton.PictureSize * Magnified : 0;
+        int middle = ScreenWidth / 2, pixels = half == 0 ? 0 : (int)((half + 16 + (more > 0 ? DockButton.CellWidth : 0)) * Scale), bottom = (int)Math.Round(Room * Scale);
+        PInvoke.SetWindowRgn(Handle, PInvoke.CreateRectRgn(middle - pixels, bottom - (int)Math.Ceiling((high + more) * Scale), middle + pixels, bottom), true);
     }
 
     void Settle()
@@ -363,6 +466,7 @@ partial class Dock : Bar
                 if (Math.Abs(x - Canvas.GetLeft(button)) < 4) return;
                 dragging = true;
                 preview.Close();
+                Magnify(null);
                 button.Lift(true);
             }
             x = Math.Clamp(x, first, first + (slots.Count - 3) * button.Width);
@@ -406,6 +510,8 @@ partial class Dock : Bar
     DockButton NewButton(string key, string id)
     {
         var button = new DockButton(Apps.Name(id)) { Key = key, Id = id };
+        button.Fit(plate.Shape);
+        button.Magnifies = Settings.Now.DockMagnifies;
         button.Click += (_, _) => { if (!dragging) Click(button); };
         Watch(button);
         LetDrag(button);
@@ -421,7 +527,7 @@ partial class Dock : Bar
         {
             e.Handled = true;
             preview.Close();
-            Panels.FromBottom(CentreOf(button), () => _ = Taskbar.Menu("Appid: " + button.Id), byTaskbar: true);
+            Panels.FromBottom(() => _ = Taskbar.Menu("Appid: " + button.Id), byTaskbar: true);
         };
         button.PointerPressed += (_, e) => { if (e.GetCurrentPoint(button).Properties.IsMiddleButtonPressed) _ = Apps.Launch(button.Id); }; // one more window, like on the taskbar
         return button;
@@ -447,8 +553,11 @@ partial class Dock : Bar
 /// One icon in the dock, with the mark under it that says whether the app is open.
 partial class DockButton : Button
 {
-    public const double CellWidth = 60, PictureSize = 32, LeaveTime = 167;
-    const float Below = 52; // out of sight
+    public const double LeaveTime = 167;
+    // Even numbers, so that everything has its middle between two pixels at every size.
+    public static double CellWidth => 2 * Math.Round(30 * Dock.Times);
+    public static double PictureSize => 2 * Math.Round(16 * Dock.Times);
+    static float Below => (float)(Dock.Size * 0.8); // out of sight
 
     public string Key = "", Id = "";
     public List<HWND> Windows { get; private set; } = [];
@@ -456,36 +565,83 @@ partial class DockButton : Button
     public bool WasOpen { get; private set; }
     public bool Gone { get; private set; }
 
-    readonly ContentPresenter picture = new() { Width = PictureSize, Height = PictureSize, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
-    readonly Border mark = new() { Width = 0, Height = 3, CornerRadius = new CornerRadius(1.5), VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 7) };
-    readonly Border plate = new() { Margin = new Thickness((CellWidth - 52) / 2, 6, (CellWidth - 52) / 2, 6), CornerRadius = new CornerRadius(6), Opacity = 0, OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(167) } };
+    readonly ContentPresenter picture = new() { HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
+    readonly Border mark = new() { Width = 0, Height = 3, CornerRadius = new CornerRadius(1.5), VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center };
+    readonly Border plate = new() { CornerRadius = new CornerRadius(6), Opacity = 0, OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(167) } };
+    readonly Grid grows, all;
     readonly Visual visual, whole;
-    bool calls, arriving, lifted;
+    bool calls, arriving, lifted, held;
     long since; // when it was put into the dock
     double shown;
 
     public DockButton(string name)
     {
+        grows = new Grid { Children = { picture } }; // for the magnification
+        Content = all = new Grid { VerticalAlignment = VerticalAlignment.Top, Children = { plate, grows, mark } };
         Style = (Style)App.Current.Resources["TaskbarButton"];
-        Width = CellWidth;
-        Height = Dock.Size + Dock.Gap; // the space below the dock belongs to the icon above it
-        Padding = new Thickness((CellWidth - 52) / 2, 6, (CellWidth - 52) / 2, 6 + Dock.Gap);
-        Content = new Grid
-        {
-            Height = Dock.Size, VerticalAlignment = VerticalAlignment.Top, Children = { plate, picture, mark },
-            Clip = new RectangleGeometry { Rect = new(-CellWidth, -CellWidth, 3 * CellWidth, CellWidth + Dock.Size) }, // icons come and go through the lower edge of the dock
-        };
         AutomationProperties.SetName(this, name);
         mark.Style = (Style)App.Current.Resources["OpenMark"];
 
         whole = ElementCompositionPreview.GetElementVisual(this);
         visual = ElementCompositionPreview.GetElementVisual(picture);
-        visual.CenterPoint = new Vector3((float)PictureSize / 2, (float)PictureSize / 2, 0);
-        ElementCompositionPreview.SetIsTranslationEnabled(picture, true);
+        foreach (var part in new UIElement[] { picture, grows, mark }) ElementCompositionPreview.SetIsTranslationEnabled(part, true);
         AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => ScaleTo(0.79f)), true);
         foreach (var let in new[] { PointerReleasedEvent, PointerCanceledEvent, PointerCaptureLostEvent, PointerExitedEvent })
             AddHandler(let, new PointerEventHandler((_, _) => { if (!lifted) ScaleTo(1); }), true);
         Loaded += (_, _) => since = Environment.TickCount64;
+    }
+
+    /// Everything in the size it should have now. shape: the numbers that the magnification goes by.
+    public void Fit(CompositionPropertySet shape)
+    {
+        double gap = Math.Round(4 * Dock.Times), above = Math.Round(6 * Dock.Times);
+        Width = CellWidth;
+        Height = Dock.Size + Dock.Gap; // the space below the dock belongs to the icon above it
+        Padding = new Thickness(gap, above, gap, above + Dock.Gap);
+        plate.Margin = new Thickness(gap, above, gap, above);
+        CornerRadius = plate.CornerRadius = new CornerRadius(6 * Math.Sqrt(Dock.Times));
+        mark.Margin = new Thickness(0, 0, 0, Math.Round(7 * Dock.Times));
+        all.Height = Dock.Size;
+        all.Clip = new RectangleGeometry { Rect = new(-CellWidth, -CellWidth, 3 * CellWidth, CellWidth + Dock.Size) }; // icons come and go through the lower edge of the dock
+        picture.Width = picture.Height = PictureSize;
+        if (picture.Content is FrameworkElement drawing) Fit(drawing);
+        visual.CenterPoint = new Vector3((float)PictureSize / 2, (float)PictureSize / 2, 0);
+
+        var growing = ElementCompositionPreview.GetElementVisual(grows);
+        growing.CenterPoint = new Vector3((float)CellWidth / 2, (float)(Dock.Size + PictureSize) / 2, 0); // upwards from the lower edge of the picture
+        string middle = $"(cell.Offset.X + {(float)CellWidth / 2})";
+        void Follow(Visual what, string property, string formula)
+        {
+            var follow = what.Compositor.CreateExpressionAnimation(formula);
+            follow.SetReferenceParameter("shape", shape);
+            follow.SetReferenceParameter("cell", whole);
+            what.StartAnimation(property, follow);
+        }
+        string push = $"{Plate.Pushed(middle, "shape.Grow")} - {middle}";
+        Follow(growing, "Scale", $"Vector3({Plate.Larger(middle)}, {Plate.Larger(middle)}, 1)");
+        Follow(growing, "Translation.X", push);
+        Follow(ElementCompositionPreview.GetElementVisual(mark), "Translation.X", push);
+    }
+
+    static void Fit(FrameworkElement drawing) => drawing.Width = drawing.Height = drawing is Image ? PictureSize : PictureSize * (double)drawing.Tag;
+
+    /// With magnification there are no plates behind the icons, as on a Mac.
+    public bool Magnifies
+    {
+        set
+        {
+            magnifies = value;
+            Style = (Style)App.Current.Resources[value ? "PlainButton" : "TaskbarButton"];
+            ShowState();
+        }
+    }
+    bool magnifies;
+
+    /// What it opened is still there.
+    public void Hold(bool on)
+    {
+        held = on;
+        ShowState();
     }
 
     float scale = 1;
@@ -502,10 +658,11 @@ partial class DockButton : Button
     }
 
     /// To its place in the dock: a glide, or quicker while the user drags icons around.
-    public void MoveTo(double x, double wait, bool quick)
+    public void MoveTo(double x, double wait, bool quick, bool atOnce)
     {
         if (Canvas.GetLeft(this) == x) return;
-        bool placed = since != 0 && Environment.TickCount64 - since > 50; // until then it has no place to come from
+        bool placed = !atOnce && since != 0 && Environment.TickCount64 - since > 50; // until then it has no place to come from
+        if (atOnce) whole.ImplicitAnimations = null;
         if (placed && quick) Motion.Glide(whole, 333, 0, Motion.Stop); else if (placed) Motion.Glide(whole, Motion.TravelTime, wait, Motion.Travel);
         Canvas.SetLeft(this, x);
     }
@@ -549,8 +706,19 @@ partial class DockButton : Button
         Motion.Jump(visual, LeaveTime, 0, (Motion.Fall, 1, Below));
     }
 
-    public void Draw(DataTemplate drawing) => picture.Content = drawing.LoadContent();
-    public void Draw(ImageSource source) => picture.Content = new Image { Source = source, Width = PictureSize, Height = PictureSize };
+    public void Draw(DataTemplate drawing)
+    {
+        var shapes = (FrameworkElement)drawing.LoadContent();
+        Draw(new Viewbox { Child = shapes, Tag = shapes.Width / 32 }); // drawn for a picture of 32
+    }
+
+    public void Draw(ImageSource source) => Draw(new Image { Source = source });
+
+    void Draw(FrameworkElement drawing)
+    {
+        Fit(drawing);
+        picture.Content = drawing;
+    }
 
     public void SetWindows(List<HWND> windows, HWND front, HashSet<HWND> calling)
     {
@@ -562,10 +730,11 @@ partial class DockButton : Button
     void ShowState()
     {
         bool plain = Gone || arriving || lifted;
-        double width = plain || Windows.Count == 0 ? 0 : calls ? 32 : IsFront ? 16 : 6;
+        double width = plain || Windows.Count == 0 ? 0 : Math.Round((calls ? 32 : IsFront ? 16 : 6) * Math.Sqrt(Dock.Times));
         if (width > 0) mark.Style = (Style)App.Current.Resources[calls ? "CallingMark" : IsFront ? "FrontMark" : "OpenMark"];
-        if (calls || IsFront) plate.Style = (Style)App.Current.Resources[calls ? "CallingPlate" : "FrontPlate"];
-        plate.Opacity = !plain && (calls || IsFront) ? 1 : 0;
+        bool plated = !plain && !magnifies && (calls || IsFront || held);
+        if (plated) plate.Style = (Style)App.Current.Resources[calls ? "CallingPlate" : "FrontPlate"];
+        plate.Opacity = plated ? 1 : 0;
         if (shown == width) return;
         shown = width;
         Motion.Widen(mark, width, width == 0 ? 150 : 333, width == 0 ? Motion.Fall : Motion.Stop);

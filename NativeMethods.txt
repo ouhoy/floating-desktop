@@ -121,3 +121,16 @@ SHFreeShared
 GetExitCodeProcess
 PeekMessage
 PostThreadMessage
+GetGUIThreadInfo
+GUITHREADINFO_FLAGS
+GetAncestor
+ABS_AUTOHIDE
+PrintWindow
+PRINT_WINDOW_FLAGS
+ITfInputProcessorProfileMgr
+ITfInputProcessorProfiles
+CLSID_TF_InputProcessorProfiles
+TF_IPPMF_*
+TF_PROFILETYPE_*
+TF_IPP_FLAG_*
+GUID_TFCAT_TIP_KEYBOARD

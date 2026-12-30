@@ -2,6 +2,7 @@ using Microsoft.Win32;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.Accessibility;
+using Windows.Win32.UI.Shell;
 using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace FloatingDesktop;
@@ -54,6 +55,45 @@ static class Taskbar
     const string Settings = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
 
     public static bool AtTop => PInvoke.GetWindowRect(Window, out RECT place) && place.top <= 0 && place.Height < PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CYSCREEN) / 2;
+
+    /// With this it takes no room on the screen, for when the dock takes none either.
+    public static unsafe bool HidesItself
+    {
+        get
+        {
+            var data = new APPBARDATA { cbSize = (uint)sizeof(APPBARDATA) };
+            return ((uint)PInvoke.SHAppBarMessage(PInvoke.ABM_GETSTATE, ref data) & PInvoke.ABS_AUTOHIDE) != 0;
+        }
+        set
+        {
+            var data = new APPBARDATA { cbSize = (uint)sizeof(APPBARDATA), lParam = value ? (int)PInvoke.ABS_AUTOHIDE : 0 };
+            PInvoke.SHAppBarMessage(PInvoke.ABM_SETSTATE, ref data);
+        }
+    }
+
+    /// It hides itself, and is out of the screen now.
+    public static bool IsAway => PInvoke.GetWindowRect(Window, out RECT place) && place.top > PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CYSCREEN) - place.Height;
+
+    static readonly string Kept = Path.Combine(Program.Folder, "taskbar.txt");
+
+    /// Remembers how the user has the taskbar. In a file, because the app may end in any way before it can give that back.
+    public static void Keep()
+    {
+        Directory.CreateDirectory(Program.Folder);
+        if (!File.Exists(Kept)) File.WriteAllText(Kept, $"{Edge} {HidesItself}");
+        Edge = Bottom;
+    }
+
+    public static void GiveBack()
+    {
+        if (File.Exists(Kept) && File.ReadAllText(Kept).Split(' ') is [var edge, var hides])
+        {
+            HidesItself = hides == "True";
+            Edge = int.Parse(edge);
+            File.Delete(Kept);
+        }
+        Show();
+    }
 
     static bool stuck; // an older Windows, without that setting
 

@@ -13,12 +13,13 @@ static class Program
     static int Main(string[] args)
     {
         if (args is ["--check"]) return Check();
-        if (args is ["--guard", var id, var edge]) return Guard(int.Parse(id), int.Parse(edge));
+        if (args is ["--guard", var id]) return Guard(int.Parse(id));
 
         using var only = new Mutex(true, "FloatingDesktop", out bool first);
         if (!first) return 0;
-        Process.Start(Environment.ProcessPath!, $"--guard {Environment.ProcessId} {Edge}");
-        Taskbar.Edge = Taskbar.Bottom;
+        Process.Start(Environment.ProcessPath!, $"--guard {Environment.ProcessId}");
+        Taskbar.Keep();
+        Update.CleanUp();
         try
         {
             WinRT.ComWrappersSupport.InitializeComWrappers();
@@ -28,18 +29,15 @@ static class Program
                 new App();
             });
         }
-        finally { Taskbar.Show(); }
+        finally { Taskbar.GiveBack(); }
         return 0;
     }
-
-    /// Where the user has the normal taskbar.
-    public static readonly int Edge = Taskbar.Edge;
 
     /// The app's exit code when it wants to be started again.
     public const int Again = 77;
 
     /// A second copy that waits for the app to end, even by a crash, and then brings the normal taskbar back.
-    static int Guard(int id, int edge)
+    static int Guard(int id)
     {
         uint code = 0;
         try
@@ -50,8 +48,7 @@ static class Program
             PInvoke.GetExitCodeProcess(handle, out code);
         }
         catch (ArgumentException) { } // already gone
-        Taskbar.Edge = edge;
-        if (code == Again) Process.Start(Environment.ProcessPath!); else Taskbar.Show();
+        if (code == Again) Process.Start(Environment.ProcessPath!); else Taskbar.GiveBack();
         return 0;
     }
 
@@ -62,6 +59,7 @@ static class Program
         [
             (TopBar.Letters(["ENG"]) == "A" && TopBar.Letters(["FRA"]) == "FR" && TopBar.Letters(["ENG", "UK"]) == "UK" && TopBar.Letters(["\u0639"]) == "\u0639", "keyboard language"),
             (Tray.IsSymbol([255, 255, 255, 255, 64, 64, 64, 128, 0, 0, 0, 0]) && !Tray.IsSymbol([0, 0, 255, 255]) && !Tray.IsSymbol([0, 0, 0, 255, 255, 255, 255, 255]), "one-colour icon"),
+            (Update.Newer("v0.10.0", new(0, 9, 1)) == new Version(0, 10, 0) && Update.Newer("v0.4.2", new(0, 4, 2, 0)) == null && Update.Newer("draft", new(0, 1)) == null, "newer version"),
             (Weather.IsTemperature("47°F") && Weather.IsTemperature("-3°C") && Weather.IsTemperature("8°"), "temperature"),
             (!Weather.IsTemperature("Clear") && !Weather.IsTemperature("Stocks up 3%"), "not a temperature"),
             (Weather.Picture("Clear", true) == "ClearNightV3" && Weather.Picture("Sunny", false) == "SunnyDayV3", "clear sky"),

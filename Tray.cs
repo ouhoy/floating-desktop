@@ -16,7 +16,7 @@ static unsafe class Tray
         public HWND Owner;
         public uint Id, Message, Version;
         public Guid Guid;
-        public string Tip = "";
+        public string Tip = "", Name = ""; // Name: the same every time the app runs, to remember where the user put it
         public bool Hidden, OwnLabel, Met; // OwnLabel: the app shows a label of its own. Met: the app has said how it wants to hear about clicks
         public byte[] Pixels = [];
         public int Width, Height;
@@ -51,6 +51,7 @@ static unsafe class Tray
     /// The shared memory was meant for the process of this window, so the taskbar gets a copy that it can open.
     static LRESULT PassOn(HWND window, WPARAM from, BarRequest request)
     {
+        if (request.What == PInvoke.ABM_GETSTATE) return default; // it hides itself only for us
         uint self = (uint)Environment.ProcessId, other;
         PInvoke.GetWindowThreadProcessId(Taskbar.Window, &other);
         var parcel = new COPYDATASTRUCT { cbData = (uint)sizeof(BarRequest), lpData = &request };
@@ -59,6 +60,12 @@ static unsafe class Tray
         var given = new HANDLE((void*)request.Shared);
         var theirs = (BarData*)PInvoke.SHLockShared(given, self);
         if (theirs == null) return default;
+        if (request.What == PInvoke.ABM_GETTASKBARPOS) // for programs the top bar is the taskbar, and they open their panels next to it
+        {
+            (theirs->Edge, theirs->Place) = (PInvoke.ABE_TOP, new(0, 0, PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSCREEN), Panels.BarBottom));
+            PInvoke.SHUnlockShared(theirs);
+            return new(1);
+        }
         var copy = PInvoke.SHAllocShared(theirs, (uint)sizeof(BarData), other);
         if (request.Process == self) request.Process = other;
         request.Shared = (ulong)copy.Value;
@@ -113,15 +120,14 @@ static unsafe class Tray
     // What other programs look up on the taskbar's window: where its buttons are (for progress bars on them), and how large its icons should be.
     static readonly string[] notes = ["TaskbandHWND", "TaskbarDPI_NotificationArea", "TaskbarDPI_Deskband", "TaskbarDPI_AllTaskbars", "TaskbarMonitor", "TaskbarVisible", "IsAutoHideEnabled"];
 
-    /// First among the windows of this name, in the same place and with the same notes as the taskbar's.
+    /// First among the windows of this name, where the top bar is, and with the same notes as the taskbar's.
     public static void GoInFront()
     {
         var taskbar = Taskbar.Window;
-        PInvoke.GetWindowRect(taskbar, out RECT place);
         foreach (string note in notes)
             fixed (char* name = note)
                 if (PInvoke.GetProp(taskbar, name) is { IsNull: false } value) PInvoke.SetProp(Window, name, value);
-        PInvoke.SetWindowPos(Window, HWND.HWND_TOPMOST, place.left, place.top, place.Width, place.Height, SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+        PInvoke.SetWindowPos(Window, HWND.HWND_TOPMOST, 0, 0, PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSCREEN), Panels.BarBottom, SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
     }
 
     static LRESULT OnMessage(HWND window, uint message, WPARAM w, LPARAM l)
@@ -178,6 +184,7 @@ static unsafe class Tray
             uint process;
             PInvoke.GetWindowThreadProcessId(item.Owner, &process);
             AppPanels.Watch(process);
+            if (item.Name == "") item.Name = NameOf(process) + (guid != default ? guid : sent->Id);
             if ((sent->Flags & HasMessage) != 0) item.Message = sent->Message;
             if ((sent->Flags & HasTip) != 0) { item.Tip = Text(sent->Tip, 128); item.OwnLabel = item.Version == 4 && (sent->Flags & ShowTip) == 0; }
             if ((sent->Flags & HasState) != 0 && (sent->StateMask & 1) != 0) item.Hidden = (sent->State & 1) != 0;
@@ -188,6 +195,12 @@ static unsafe class Tray
             item.Met |= sent->What == Add || item.Message != 0;
             return item.Met && (known || sent->What == Add);
         }
+    }
+
+    static string NameOf(uint process)
+    {
+        try { return System.Diagnostics.Process.GetProcessById((int)process).ProcessName + " "; }
+        catch (ArgumentException) { return ""; }
     }
 
     static string Text(char* text, int most)
