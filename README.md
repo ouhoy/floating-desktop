@@ -1,3 +1,5 @@
+<img src="design/logo.png" alt="" width="112">
+
 # Floating Desktop
 
 A floating dock and a top bar for Windows 11, in place of the normal taskbar.
@@ -29,6 +31,7 @@ Panels slide away from the edge the taskbar is on. So while a panel of the top b
 | `Panels.cs` | Opening Windows' own panels in the right place and direction, and the keyboard shortcuts for them |
 | `Tray.cs` | The icons of your apps |
 | `Weather.cs` | The weather picture |
+| `design/icon.py` | Draws the app icon: `icon.ico`, `design/logo.svg` and `design/logo.png` |
 
 ## Build
 
