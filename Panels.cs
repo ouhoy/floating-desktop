@@ -73,6 +73,7 @@ static class Panels
     /// Opens something of Windows' own that belongs under the top bar.
     public static async void FromTop(Action open)
     {
+        await Reach();
         await moving.WaitAsync();
         try
         {
@@ -93,6 +94,7 @@ static class Panels
     public static async void FromBottom(Action open, int? at = null)
     {
         (menu, menuX) = (default, at);
+        await Reach();
         await moving.WaitAsync();
         try { if (at != null && moved + 250 - Environment.TickCount64 is var rest and > 0) await Task.Delay((int)rest); } // while the taskbar still arranges itself, it closes its own menus again
         finally { moving.Release(); }
@@ -176,6 +178,21 @@ static class Panels
     {
         App.Nudge();
         PInvoke.SetForegroundWindow(window);
+    }
+
+    static readonly uint Hello = PInvoke.RegisterWindowMessage("FloatingDesktopHello"); // means nothing to any program
+
+    /// While a program with an administrator's rights has the focus, such as Task Manager, Windows ignores what this app presses and opens. The desktop takes the focus from it first.
+    static async Task Reach()
+    {
+        if (PInvoke.PostMessage(PInvoke.GetForegroundWindow(), Hello, 0, 0)) return;
+        var (desktop, before) = (PInvoke.GetShellWindow(), user);
+        for (int i = 0; i < 20 && front != desktop; i++)
+        {
+            Focus(desktop);
+            await Task.Delay(8);
+        }
+        user = before; // it gets the focus back
     }
 
     /// Whether this was open until the mouse button went down, so that the click only closes it.

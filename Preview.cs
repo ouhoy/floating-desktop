@@ -105,7 +105,7 @@ partial class Preview : Overlay
         if (on.Windows.Count == 0) content.Add(new TextBlock { Text = on.Name, FontFamily = Fonts.Text, FontSize = 12, Margin = new Thickness(5, 2, 5, 4) });
         else
         {
-            var icon = await Apps.Icon(on.App, (int)Math.Round(16 * Scale), light);
+            var icon = await Apps.Icon(on.App, on.Windows.FirstOrDefault(), (int)Math.Round(16 * Scale), light);
             if (drawn != now) return; // moved on to another icon meanwhile
             foreach (var window in on.Windows)
             {

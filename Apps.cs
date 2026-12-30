@@ -9,7 +9,6 @@ using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Dwm;
 using Windows.Win32.Graphics.Gdi;
-using Windows.Win32.System.Com.StructuredStorage;
 using Windows.Win32.System.Threading;
 using Windows.Win32.UI.Shell;
 using Windows.Win32.UI.Shell.PropertiesSystem;
@@ -62,61 +61,38 @@ static class Apps
         return id.ToLowerInvariant();
     }
 
-    /// What groups windows into one icon: the app's own id if it has one, else the path of its program.
-    public static unsafe string? Id(HWND window)
+    /// What groups windows into one icon. Windows decides that, as for the taskbar.
+    public static string? Id(HWND window) => resolver?.GetAppIDForWindow(window, out string id, out _, out _, out _) == 0 ? id : Program(window);
+
+    static readonly IApplicationResolver? resolver = Resolver();
+
+    static IApplicationResolver? Resolver()
     {
-        var kind = typeof(IPropertyStore).GUID;
-        if (PInvoke.SHGetPropertyStoreForWindow(window, &kind, out object store).Succeeded)
-        {
-            string? id = Text((IPropertyStore)store, new PROPERTYKEY { fmtid = AppUserModel, pid = 5 });
-            Marshal.ReleaseComObject(store);
-            if (Exists(id)) return id;
-        }
-        uint process;
-        PInvoke.GetWindowThreadProcessId(window, &process);
+        try { return (IApplicationResolver)Activator.CreateInstance(Type.GetTypeFromCLSID(new("660B90C8-73A9-4B58-8CAE-355B7F55341B"))!)!; }
+        catch (Exception problem) when (problem is COMException or InvalidCastException) { return null; } // Microsoft doesn't document it, so it may be gone one day
+    }
+
+    /// The path of the program a window belongs to.
+    static unsafe string? Program(HWND window)
+    {
+        uint process, length = 1024;
+        if (PInvoke.GetWindowThreadProcessId(window, &process) == 0) return null;
         using var handle = PInvoke.OpenProcess_SafeHandle(PROCESS_ACCESS_RIGHTS.PROCESS_QUERY_LIMITED_INFORMATION, false, process);
-        if (handle.IsInvalid) return null;
         Span<char> text = stackalloc char[1024];
-        uint length = 1024;
-        if (PInvoke.GetApplicationUserModelId(handle, ref length, text) == 0 && new string(text[..(int)(length - 1)]) is var app && Exists(app)) return app;
-        length = 1024;
-        if (!PInvoke.QueryFullProcessImageName(handle, 0, text, ref length)) return null;
-        string program = new(text[..(int)length]);
-        return Key(program) == ExplorerPath ? "Microsoft.Windows.Explorer" : program; // File Explorer's windows don't say which app they belong to
+        return !handle.IsInvalid && PInvoke.QueryFullProcessImageName(handle, 0, text, ref length) ? new(text[..(int)length]) : null;
     }
 
     static readonly Guid AppUserModel = new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
     static readonly Guid Tile = new("86D40B4D-9069-443C-819A-2A54090DCCEC");
-    static readonly string ExplorerPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe").ToLowerInvariant();
-    static readonly Dictionary<string, bool> known = [];
 
-    static bool Exists(string? id)
-    {
-        if (string.IsNullOrEmpty(id)) return false;
-        if (!known.TryGetValue(id, out bool exists)) known[id] = exists = Item(id) != null;
-        return exists;
-    }
+    /// The app in the Start menu, or the program itself if it isn't there.
+    static IShellItem2? Item(string id) => InStart(id) ?? Parse(Key(id));
+    static IShellItem2? InStart(string id) => Parse(@"shell:AppsFolder\" + id);
 
-    static unsafe string? Text(IPropertyStore store, PROPERTYKEY key)
-    {
-        try
-        {
-            store.GetValue(key, out PROPVARIANT value);
-            string? text = PInvoke.PropVariantToStringAlloc(value, out PWSTR found).Succeeded ? found.ToString() : null;
-            PInvoke.CoTaskMemFree(found);
-            PInvoke.PropVariantClear(ref value);
-            return text;
-        }
-        catch (COMException) { return null; }
-    }
-
-    static unsafe IShellItem2? Item(string id)
+    static unsafe IShellItem2? Parse(string path)
     {
         var kind = typeof(IShellItem2).GUID;
-        foreach (string path in Path.IsPathRooted(id) ? new[] { id } : [@"shell:AppsFolder\" + id, Key(id)])
-            fixed (char* text = path)
-                if (PInvoke.SHCreateItemFromParsingName(text, null, &kind, out object item).Succeeded) return (IShellItem2)item;
-        return null;
+        fixed (char* text = path) return PInvoke.SHCreateItemFromParsingName(text, null, &kind, out object item).Succeeded ? (IShellItem2)item : null;
     }
 
     static unsafe string? Property(IShellItem2 item, Guid format, uint id)
@@ -131,10 +107,16 @@ static class Apps
         catch (COMException) { return null; }
     }
 
-    public static unsafe string Name(string id)
+    /// Its name in the Start menu, or how the program describes itself. window: one of the app's, for an app that Windows only knows from that.
+    public static unsafe string Name(string id, HWND window)
     {
-        if (Path.IsPathRooted(id) && File.Exists(id) && FileVersionInfo.GetVersionInfo(id).FileDescription is { Length: > 0 } description) return description;
-        if (Item(id) is not { } item) return id;
+        var item = InStart(id);
+        if (item == null)
+        {
+            string file = Program(window) ?? Key(id);
+            if (File.Exists(file) && FileVersionInfo.GetVersionInfo(file).FileDescription is { Length: > 0 } description) return description;
+            if ((item = Parse(file)) == null) return id;
+        }
         item.GetDisplayName(SIGDN.SIGDN_NORMALDISPLAY, out PWSTR text);
         string name = text.ToString();
         PInvoke.CoTaskMemFree(text);
@@ -142,16 +124,24 @@ static class Apps
     }
 
     /// The app's icon in exactly this many pixels, from the same artwork the taskbar uses.
-    public static async Task<ImageSource?> Icon(string id, int pixels, bool light)
+    public static async Task<ImageSource?> Icon(string id, HWND window, int pixels, bool light)
     {
+        if (await Task.Run(() => Item(id) == null ? OfWindow(window) : null) is var (own, width, height)) return Picture(own, width, height);
         var bits = await Task.Run(async () => // it can take a while, and the dock should keep moving
         {
-            if (Item(id) is not { } item) return null;
+            if ((Item(id) ?? (Program(window) is { } program ? Item(program) : null)) is not { } item) return null;
             try { if (Artwork(item, pixels, light) is { } file) return await Load(file, pixels); }
             catch (Exception problem) when (problem is COMException or IOException or UnauthorizedAccessException or ArgumentException) { } // no artwork of its own: ask Windows for the icon
             return Drawn(item, pixels);
         });
         return bits == null ? null : Picture(bits, pixels, pixels);
+    }
+
+    static unsafe (byte[], int, int)? OfWindow(HWND window)
+    {
+        nuint icon = 0;
+        PInvoke.SendMessageTimeout(window, PInvoke.WM_GETICON, PInvoke.ICON_BIG, 0, SEND_MESSAGE_TIMEOUT_FLAGS.SMTO_ABORTIFHUNG, 500, &icon);
+        return Tray.Pixels(new((void*)(icon != 0 ? icon : PInvoke.GetClassLongPtr(window, GET_CLASS_LONG_INDEX.GCLP_HICON))));
     }
 
     /// Store apps ship a drawing for each size, with and without a coloured plate behind it. This finds the one the taskbar would pick.
@@ -237,10 +227,18 @@ static class Apps
     }
 
     /// Starts the app like the Start menu does. A program that isn't in the Start menu is started from its file.
-    public static Task Launch(string id) => Task.Run(() =>
+    public static Task Launch(string id, HWND window = default) => Task.Run(() =>
     {
-        foreach (string target in Path.IsPathRooted(id) ? new[] { id } : [@"shell:AppsFolder\" + id, Key(id)])
-            try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); return; }
+        foreach (string? target in Path.IsPathRooted(id) ? new[] { id } : [@"shell:AppsFolder\" + id, Key(id), Program(window)])
+            try { if (target != null) { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); return; } }
             catch (System.ComponentModel.Win32Exception) { } // not there, or the user said no
     });
+}
+
+[ComImport, Guid("DE25675A-72DE-44B4-9373-05170450C140"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IApplicationResolver
+{
+    void GetAppIDForShortcut();
+    void GetAppIDForShortcutObject();
+    [PreserveSig] int GetAppIDForWindow(nint window, [MarshalAs(UnmanagedType.LPWStr)] out string id, out int cannotBePinned, out int saysSoItself, out int hasShortcut);
 }

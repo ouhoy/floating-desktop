@@ -219,13 +219,18 @@ static unsafe class Tray
 
     static void Copy(HICON icon, Item item)
     {
+        if (Pixels(icon) is { } copy) (item.Pixels, item.Width, item.Height) = copy;
+    }
+
+    public static (byte[], int Width, int Height)? Pixels(HICON icon)
+    {
         ICONINFO parts;
-        if (icon.IsNull || !PInvoke.GetIconInfo(icon, &parts)) return;
+        if (icon.IsNull || !PInvoke.GetIconInfo(icon, &parts)) return null;
         BITMAP size;
         PInvoke.GetObject(new HGDIOBJ(parts.hbmMask.Value), sizeof(BITMAP), &size);
         PInvoke.DeleteObject(parts.hbmMask);
         if (parts.hbmColor.IsNull) size.bmHeight /= 2; else PInvoke.DeleteObject(parts.hbmColor); // black and white icons keep both halves in one picture
-        if (size.bmWidth is < 1 or > 256 || size.bmHeight is < 1 or > 256) return;
+        if (size.bmWidth is < 1 or > 256 || size.bmHeight is < 1 or > 256) return null;
 
         var picture = Draw(icon, size.bmWidth, size.bmHeight, DI_FLAGS.DI_NORMAL);
         if (!Enumerable.Range(0, picture.Length / 4).Any(i => picture[i * 4 + 3] != 0)) // an old icon: what is see-through is in a picture of its own
@@ -234,7 +239,7 @@ static unsafe class Tray
             for (int i = 0; i < picture.Length; i += 4)
                 if (mask[i] == 0) picture[i + 3] = 255; else picture[i] = picture[i + 1] = picture[i + 2] = 0;
         }
-        (item.Pixels, item.Width, item.Height) = (picture, size.bmWidth, size.bmHeight);
+        return (picture, size.bmWidth, size.bmHeight);
     }
 
     static byte[] Draw(HICON icon, int width, int height, DI_FLAGS what)

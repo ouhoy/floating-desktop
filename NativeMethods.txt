@@ -50,14 +50,10 @@ GetSystemMetrics
 SendInput
 OpenProcess
 QueryFullProcessImageName
-GetApplicationUserModelId
-SHGetPropertyStoreForWindow
 IPropertyStore
 SHCreateItemFromParsingName
 IShellItem2
 IShellItemImageFactory
-PropVariantClear
-PropVariantToStringAlloc
 CoTaskMemFree
 DeleteObject
 GetDIBits
@@ -97,6 +93,10 @@ GetMessage
 DispatchMessage
 SetTimer
 SendMessage
+SendMessageTimeout
+GetClassLongPtr
+WM_GETICON
+ICON_BIG
 SendNotifyMessage
 HWND_BROADCAST
 HWND_TOPMOST

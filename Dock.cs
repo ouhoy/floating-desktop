@@ -306,7 +306,7 @@ partial class Dock : Bar
         for (int tries = 0; tries < 5; tries++)
         {
             int pixels = (int)Math.Round(DockButton.PictureSize * Scale * (Settings.Now.DockMagnifies ? 1 + Magnified : 1));
-            if (await Apps.Icon(app.Id, pixels, light) is { } picture) { app.Draw(picture); return; }
+            if (await Apps.Icon(app.Id, app.Windows.FirstOrDefault(), pixels, light) is { } picture) { app.Draw(picture); return; }
             await Task.Delay(1000); // Windows can be too busy to give it, and an app without an icon would leave a gap in the dock
         }
     }
@@ -342,7 +342,8 @@ partial class Dock : Bar
         {
             if (!apps.TryGetValue(key, out var button))
             {
-                apps[key] = button = added = NewButton(key, id);
+                var windows = open.TryGetValue(key, out var its) ? its.Windows : [];
+                apps[key] = button = added = NewButton(key, id, windows);
                 Draw(button);
             }
             now.Add(button);
@@ -504,9 +505,9 @@ partial class Dock : Bar
         return now;
     }
 
-    DockButton NewButton(string key, string id)
+    DockButton NewButton(string key, string id, List<HWND> windows)
     {
-        var button = new DockButton(Apps.Name(id)) { Key = key, Id = id };
+        var button = new DockButton(Apps.Name(id, windows.FirstOrDefault())) { Key = key, Id = id, Windows = windows };
         button.Fit(plate.Shape);
         button.Magnifies = Settings.Now.DockMagnifies;
         button.Click += (_, _) => { if (!dragging) Click(button); };
@@ -526,7 +527,7 @@ partial class Dock : Bar
             preview.Close();
             Panels.FromBottom(() => _ = Taskbar.Menu("Appid: " + button.Id), CentreOf(button));
         };
-        button.PointerPressed += (_, e) => { if (e.GetCurrentPoint(button).Properties.IsMiddleButtonPressed) _ = Apps.Launch(button.Id); }; // one more window, like on the taskbar
+        button.PointerPressed += (_, e) => { if (e.GetCurrentPoint(button).Properties.IsMiddleButtonPressed) _ = Apps.Launch(button.Id, button.Windows.FirstOrDefault()); }; // one more window, like on the taskbar
         return button;
     }
 
@@ -557,7 +558,7 @@ partial class DockButton : Button
     static float Below => (float)(Dock.Size * 0.8); // out of sight
 
     public string Key = "", Id = "";
-    public List<HWND> Windows { get; private set; } = [];
+    public List<HWND> Windows { get; set; } = [];
     public bool IsFront { get; private set; }
     public bool WasOpen { get; private set; }
     public bool Gone { get; private set; }
