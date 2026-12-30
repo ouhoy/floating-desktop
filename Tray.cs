@@ -175,6 +175,9 @@ static unsafe class Tray
                 items.Add(item = new Item { Id = sent->Id, Guid = guid });
             }
             item.Owner = new((void*)sent->Owner);
+            uint process;
+            PInvoke.GetWindowThreadProcessId(item.Owner, &process);
+            AppPanels.Watch(process);
             if ((sent->Flags & HasMessage) != 0) item.Message = sent->Message;
             if ((sent->Flags & HasTip) != 0) { item.Tip = Text(sent->Tip, 128); item.OwnLabel = item.Version == 4 && (sent->Flags & ShowTip) == 0; }
             if ((sent->Flags & HasState) != 0 && (sent->StateMask & 1) != 0) item.Hidden = (sent->State & 1) != 0;
@@ -262,8 +265,25 @@ static unsafe class Tray
 
     public const uint Select = 0x400, PopupOpen = 0x406, PopupClose = 0x407; // NIN_*
 
-    /// The program whose icon was clicked last.
-    public static uint Clicked { get; private set; }
+    /// The icon that was clicked last.
+    public static Item? Clicked { get; private set; }
+    static long clickedAt;
+
+    /// Whether something that a program opens now is the answer to a click on its icon.
+    public static bool Answers(Item icon) => icon == Clicked && Environment.TickCount64 - clickedAt < 3000;
+
+    /// A program's icon: if it has more than one, the one that was clicked.
+    public static Item? IconOf(uint process)
+    {
+        bool Has(Item item)
+        {
+            uint owner;
+            PInvoke.GetWindowThreadProcessId(item.Owner, &owner);
+            return owner == process;
+        }
+        if (Clicked is { } clicked && Has(clicked)) return clicked;
+        lock (items) return items.Find(item => !item.Hidden && Has(item));
+    }
 
     /// Tells the app what the mouse did on its icon, the way the taskbar would.
     public static void Tell(Item item, params uint[] events)
@@ -271,7 +291,8 @@ static unsafe class Tray
         uint process;
         PInvoke.GetWindowThreadProcessId(item.Owner, &process);
         PInvoke.AllowSetForegroundWindow(process); // so that its menu or window can come to the front
-        if (events[^1] != PInvoke.WM_MOUSEMOVE && events[^1] is not (PopupOpen or PopupClose)) Clicked = process;
+        if (events[^1] != PInvoke.WM_MOUSEMOVE && events[^1] is not (PopupOpen or PopupClose))
+            (Clicked, clickedAt) = (item, Environment.TickCount64);
         PInvoke.GetCursorPos(out var at);
         at.Y = Panels.BarBottom; // where its menu should start
         foreach (uint what in events)

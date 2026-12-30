@@ -27,17 +27,24 @@ static class Apps
         PInvoke.EnumWindows((window, _) =>
         {
             if (!PInvoke.IsWindowVisible(window)) return true;
-            var style = (WINDOW_EX_STYLE)PInvoke.GetWindowLong(window, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
-            bool wanted = style.HasFlag(WINDOW_EX_STYLE.WS_EX_APPWINDOW)
-                || (!style.HasFlag(WINDOW_EX_STYLE.WS_EX_TOOLWINDOW) && !style.HasFlag(WINDOW_EX_STYLE.WS_EX_NOACTIVATE) && PInvoke.GetWindow(window, GET_WINDOW_CMD.GW_OWNER).IsNull);
             int cloaked = 0;
             uint process;
             PInvoke.DwmGetWindowAttribute(window, DWMWINDOWATTRIBUTE.DWMWA_CLOAKED, &cloaked, 4);
             PInvoke.GetWindowThreadProcessId(window, &process);
-            if (wanted && cloaked == 0 && process != Environment.ProcessId && Title(window) != "") found.Add(window);
+            if (cloaked == 0 && process != Environment.ProcessId && HasButton(window)) found.Add(window);
             return true;
         }, default);
         return found;
+    }
+
+    /// Whether a window gets a button on the taskbar: not if it is a tool, belongs to another window, or asked to be left out.
+    public static unsafe bool HasButton(HWND window)
+    {
+        var style = (WINDOW_EX_STYLE)PInvoke.GetWindowLong(window, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
+        if (!style.HasFlag(WINDOW_EX_STYLE.WS_EX_APPWINDOW)
+            && (style.HasFlag(WINDOW_EX_STYLE.WS_EX_TOOLWINDOW) || style.HasFlag(WINDOW_EX_STYLE.WS_EX_NOACTIVATE) || !PInvoke.GetWindow(window, GET_WINDOW_CMD.GW_OWNER).IsNull)) return false;
+        fixed (char* left = "ITaskList_Deleted") // the note Windows makes when an app asks for that
+            return PInvoke.GetProp(window, left).IsNull && Title(window) != "";
     }
 
     public static string Title(HWND window)

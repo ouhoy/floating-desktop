@@ -24,7 +24,7 @@ You need Windows 11, version 22H2 or newer.
 
 **Dock:** Start, Task view, the apps pinned to your taskbar and everything that is open. Click an app to open it, bring it to the front or minimise it. Point at it for live previews. Right-click it for the same menu the taskbar has, including pin and unpin. The dock is only as wide as its icons: it grows when you open an app and shrinks when you close one. Drag an icon to give it another place. Hold a file over an app to bring its window to the front.
 
-**Top bar:** weather on the left. On the right: the icons of your apps, keyboard language, network, volume, battery, date and time. There is no arrow with hidden icons: they are all in the bar, and clicking or right-clicking one does what it does on the taskbar. Clicking the rest opens Windows' own panels, which drop down from the bar. Scrolling over the volume icon changes the volume.
+**Top bar:** weather on the left. On the right: the icons of your apps, keyboard language, network, volume, battery, date and time. There is no arrow with hidden icons: they are all in the bar, and clicking or right-clicking one does what it does on the taskbar. If an app has a small panel for its icon, the panel opens right under the icon, even when the app itself only knows the bottom corner of the screen. Clicking the rest opens Windows' own panels, which drop down from the bar. Scrolling over the volume icon changes the volume.
 
 **To quit:** right-click Task view, or an empty part of the top bar, and choose "Quit and bring back the taskbar". If the app crashes, the normal taskbar comes back by itself.
 
@@ -43,7 +43,7 @@ Panels slide away from the edge the taskbar is on. So while a panel of the top b
 | `Bar.cs` | The windows themselves: no frame, never take the focus, keep their strip of the screen clear |
 | `Dock.cs`, `TopBar.cs`, `Preview.cs` | What you see |
 | `Taskbar.cs`, `Apps.cs` | Reading the real taskbar, the open windows and the app icons |
-| `Panels.cs` | Opening Windows' own panels in the right place and direction, and the keyboard shortcuts for them |
+| `Panels.cs` | Opening Windows' own panels in the right place and direction, the keyboard shortcuts for them, and moving the panels of your apps under their icons |
 | `Tray.cs` | The icons of your apps |
 | `Weather.cs` | The weather picture |
 | `design/icon.py` | Draws the app icon: `icon.ico`, `design/logo.svg` and `design/logo.png` |
@@ -76,6 +76,7 @@ dotnet publish -c Release -p:Platform=x64 -p:PublishSingleFile=true -o release
 
 - Tried on one Windows 11 PC (ARM, version 26H2, 200 % scale, English). It relies on how the taskbar is built inside, so a Windows update can break parts of it.
 - Windows has no way to reorder its own taskbar from outside. So after you quit, the taskbar shows the icons in the order they had there.
+- An app that keeps moving its panel back to the bottom gets its way after a few tries, and the panel stays there.
 - Notifications and the calendar slide in from the right, as they always do in Windows.
 - On a Windows version without the taskbar position setting, the panels will most likely still slide up. That is not tested.
 - When you change the display scale, the bars disappear for a moment and come back in the new size after 2 to 5 seconds.

@@ -49,7 +49,7 @@ static class Panels
         foreach (var (window, place) in before) PInvoke.SetWindowPos(window, default, place.left, place.top, 0, 0, Move);
     }
 
-    const SET_WINDOW_POS_FLAGS Move = SET_WINDOW_POS_FLAGS.SWP_NOSIZE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE;
+    public const SET_WINDOW_POS_FLAGS Move = SET_WINDOW_POS_FLAGS.SWP_NOSIZE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE;
 
     /// Opens something of Windows' own that belongs under the top bar. x: the middle of what was clicked. byTaskbar: it opens from the taskbar's own window.
     public static async void FromTop(int x, Action open, bool byTaskbar = false)
@@ -119,7 +119,6 @@ static class Panels
             return;
         }
         uint process = ProcessOf(window);
-        if (process == Tray.Clicked && what == PInvoke.EVENT_OBJECT_SHOW) OffTheBar(window);
         if (kind is not (Core or Quick or Keyboards or "Xaml_WindowedPopupClass")) return;
         Watch(process);
         if (kind != "Xaml_WindowedPopupClass") Place(window, kind, process);
@@ -190,14 +189,6 @@ static class Panels
         }
     }
 
-    /// The menus of the apps' icons open at the mouse, which is on the top bar. This hangs them below it.
-    static void OffTheBar(HWND window)
-    {
-        PInvoke.GetWindowRect(window, out RECT now);
-        if (now.top >= BarBottom || now.bottom <= 0 || now.Height < 24 || now.Height > DockTop - BarBottom || ((WINDOW_STYLE)PInvoke.GetWindowLong(window, WINDOW_LONG_PTR_INDEX.GWL_STYLE) & WINDOW_STYLE.WS_CAPTION) == WINDOW_STYLE.WS_CAPTION) return;
-        PInvoke.SetWindowPos(window, default, now.left, BarBottom, 0, 0, Move);
-    }
-
     static string Program(uint id)
     {
         try { return Process.GetProcessById((int)id).ProcessName; }
@@ -209,6 +200,103 @@ static class Panels
         int cloaked = 0;
         PInvoke.DwmGetWindowAttribute(window, DWMWINDOWATTRIBUTE.DWMWA_CLOAKED, &cloaked, 4);
         return cloaked == 0 && PInvoke.IsWindowVisible(window);
+    }
+}
+
+/// The menus and panels that apps open from their icons in the top bar. A panel exists before it shows, and when it is moved then, nobody sees it jump.
+/// To be quicker than the app, this has a thread of its own: the others wait for the taskbar at times, most of all when it changes sides because of a click.
+static unsafe class AppPanels
+{
+    static readonly WINEVENTPROC onEvent = OnEvent; // kept here so that it is not cleaned up while Windows still calls it
+    static readonly Dictionary<uint, IDisposable[]> hooks = []; // by program
+    static readonly Dictionary<HWND, (RECT From, int Y, long Opened, int Again)> hung = []; // where the app put its panel, where it hangs, when it opened, and how often the app put it back
+
+    static uint thread;
+
+    public static void Start()
+    {
+        using var ready = new ManualResetEventSlim();
+        new Thread(() =>
+        {
+            PInvoke.PeekMessage(out MSG message, default, 0, 0, 0); // from now on it can get messages
+            thread = PInvoke.GetCurrentThreadId();
+            ready.Set();
+            while (PInvoke.GetMessage(out message, default, 0, 0) > 0)
+                if (message.message == PInvoke.WM_APP) Add((uint)message.wParam.Value); else PInvoke.DispatchMessage(message);
+        }) { IsBackground = true, Name = "AppPanels", Priority = ThreadPriority.Highest }.Start();
+        ready.Wait();
+    }
+
+    /// From the moment a program has an icon.
+    public static void Watch(uint process) => PInvoke.PostThreadMessage(thread, PInvoke.WM_APP, new(process), default);
+
+    static void Add(uint process)
+    {
+        if (hooks.ContainsKey(process)) return;
+        foreach (uint gone in hooks.Keys.Where(old => Tray.IconOf(old) == null).ToList())
+        {
+            foreach (var hook in hooks[gone]) hook.Dispose();
+            hooks.Remove(gone);
+        }
+        IDisposable Hook(uint from, uint to) => PInvoke.SetWinEventHook(from, to, null, onEvent, process, 0, PInvoke.WINEVENT_OUTOFCONTEXT);
+        hooks[process] = [Hook(PInvoke.EVENT_SYSTEM_FOREGROUND, PInvoke.EVENT_SYSTEM_FOREGROUND), Hook(PInvoke.EVENT_OBJECT_SHOW, PInvoke.EVENT_OBJECT_LOCATIONCHANGE), Hook(PInvoke.EVENT_OBJECT_UNCLOAKED, PInvoke.EVENT_OBJECT_UNCLOAKED)];
+    }
+
+    static void OnEvent(HWINEVENTHOOK hook, uint what, HWND window, int part, int child, uint thread, uint time)
+    {
+        if (part != 0 || child != 0 || what is not (PInvoke.EVENT_SYSTEM_FOREGROUND or PInvoke.EVENT_OBJECT_SHOW or PInvoke.EVENT_OBJECT_LOCATIONCHANGE or PInvoke.EVENT_OBJECT_UNCLOAKED)) return;
+        uint process;
+        PInvoke.GetWindowThreadProcessId(window, &process);
+        var style = (WINDOW_STYLE)PInvoke.GetWindowLong(window, WINDOW_LONG_PTR_INDEX.GWL_STYLE);
+        if (style.HasFlag(WINDOW_STYLE.WS_CHILD) || window == Taskbar.Window || Tray.IconOf(process) is not { } icon) return;
+
+        long now = Environment.TickCount64;
+        bool known = hung.TryGetValue(window, out var last);
+        if (known && what is PInvoke.EVENT_OBJECT_SHOW or PInvoke.EVENT_OBJECT_UNCLOAKED) hung[window] = last = last with { Opened = now, Again = 0 };
+        RECT all, seen, again; // with and without the invisible border that many windows have
+        do
+        {
+            PInvoke.GetWindowRect(window, &all);
+            if (PInvoke.DwmGetWindowAttribute(window, DWMWINDOWATTRIBUTE.DWMWA_EXTENDED_FRAME_BOUNDS, &seen, (uint)sizeof(RECT)).Failed) seen = all;
+            PInvoke.GetWindowRect(window, out again);
+        } while (!again.Equals(all)); // the app moved it in between
+        int most = (int)(16 * Panels.Scale); // one of the two can still be from before a move
+        if (((int[])[seen.left - all.left, seen.top - all.top, all.right - seen.right, all.bottom - seen.bottom]).Any(border => border < 0 || border > most)) seen = all;
+        bool button = Apps.HasButton(window);
+        int x = seen.left, y = Panels.BarBottom;
+        if (seen.top < Panels.BarBottom && seen.bottom > -Panels.BarBottom) // a menu at the mouse, or a panel above the icon
+        {
+            if (what != PInvoke.EVENT_OBJECT_SHOW || icon != Tray.Clicked || button && (style & WINDOW_STYLE.WS_CAPTION) == WINDOW_STYLE.WS_CAPTION || seen.Height < 24 || seen.Height > Panels.DockTop - Panels.BarBottom) return;
+        }
+        else
+        {
+            if (button || what != PInvoke.EVENT_SYSTEM_FOREGROUND && !known && !Tray.Answers(icon)) return; // a notification can come up in that corner too
+            bool visible = PInvoke.IsWindowVisible(window), opening = now - last.Opened < 1000, back = all.Equals(last.From);
+            if (what == PInvoke.EVENT_OBJECT_LOCATIONCHANGE && visible
+                && (!known || PInvoke.GetAsyncKeyState((int)VK_LBUTTON) < 0 || !opening && !back && all.Width == last.From.Width && all.Height == last.From.Height)) return; // the user drags it
+            if (back && last.Again > 5) return; // the app insists
+            RECT free; // what apps go by: the screen without the bar and the dock
+            PInvoke.SystemParametersInfo(SYSTEM_PARAMETERS_INFO_ACTION.SPI_GETWORKAREA, 0, &free, 0);
+            if (Under(seen, icon.Place.IsEmpty ? null : (icon.Place.left + icon.Place.right) / 2, free.right, Panels.BarBottom, free.bottom, Panels.Scale) is not { } place) return;
+            (x, y) = place;
+            if (known && opening && visible) y = Math.Max(y, last.Y); // an app that slides its panel in moves it again and again
+            foreach (var gone in hung.Keys.Where(old => !PInvoke.IsWindow(old)).ToList()) hung.Remove(gone);
+            hung[window] = (all, y, known ? last.Opened : now, back ? last.Again + 1 : 0);
+        }
+        // Without asking the app first: it is busy opening the panel, and would show it in the old place.
+        PInvoke.SetWindowPos(window, default, all.left + x - seen.left, all.top + y - seen.top, 0, 0, Panels.Move | SET_WINDOW_POS_FLAGS.SWP_NOSENDCHANGING);
+    }
+
+    /// Many apps open their panel in the corner at the bottom, without looking where the taskbar is. This is the same place under the top bar, below the app's icon.
+    /// Null if the panel is somewhere else.
+    public static (int X, int Y)? Under(RECT panel, int? icon, int screen, int top, int bottom, double scale)
+    {
+        int near = (int)(40 * scale), below = bottom - panel.bottom, beside = screen - panel.right;
+        bool corner = Math.Abs(beside) < near;
+        if (below > near || panel.top > bottom + 200 * scale || panel.Height < 24 || panel.Height > bottom - top || !corner && !(panel.left <= icon && icon <= panel.right)) return null;
+        if (below < 0) below = (int)(12 * scale); // it was made for the real taskbar, which is lower than the dock
+        beside = Math.Max(0, beside);
+        return (corner && icon is { } middle ? Math.Max(beside, Math.Min(middle - panel.Width / 2, screen - beside - panel.Width)) : panel.left, top + below);
     }
 }
 

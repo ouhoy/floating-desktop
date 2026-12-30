@@ -39,6 +39,7 @@ public partial class App : Application
     {
         Directory.CreateDirectory(Program.Folder);
         var main = DispatcherQueue.GetForCurrentThread();
+        AppPanels.Start();
         Tray.Start(() => main.TryEnqueue(() => top?.ShowTray()));
         Panels.Start();
         preview = new Preview();

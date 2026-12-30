@@ -72,6 +72,9 @@ static class Program
             (Apps.Key("MSEdge") == "msedge", "app id"),
             (Dimmed(200, 100, 0, 128) is [100, 50, 0, 128] && Dimmed(100, 50, 0, 128) is [100, 50, 0, 128] && Dimmed(9, 8, 7, 0) is [9, 8, 7, 255], "icon edges"),
             (Dock.Ordered(null, ["a", "b"]) is ["a", "b"] && Dock.Ordered(["x", "a", "y", "z", "b"], ["b", "c", "a"]) is ["x", "b", "c", "a", "y", "z"], "order of the icons"),
+            (AppPanels.Under(new(2358, 1323, 3002, 1632), 2300, 3024, 96, 1654, 2) is (1978, 118) && AppPanels.Under(new(2358, 1323, 3002, 1632), 2900, 3024, 96, 1654, 2) is (2358, 118)
+                && AppPanels.Under(new(2000, 1000, 2600, 1702), 2300, 3024, 96, 1654, 2) is (2000, 120) && AppPanels.Under(new(2358, 900, 3002, 1300), 2300, 3024, 96, 1654, 2) == null
+                && AppPanels.Under(new(100, 1323, 700, 1632), 2300, 3024, 96, 1654, 2) == null, "panel under its icon"),
         ];
         static byte[] Dimmed(params byte[] pixel) { Apps.Premultiply(pixel); return pixel; }
         var wrong = checks.Where(check => !check.Right).Select(check => check.What).ToList();

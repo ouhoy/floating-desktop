@@ -119,3 +119,5 @@ SHLockShared
 SHUnlockShared
 SHFreeShared
 GetExitCodeProcess
+PeekMessage
+PostThreadMessage
