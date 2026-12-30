@@ -13,11 +13,12 @@ static class Program
     static int Main(string[] args)
     {
         if (args is ["--check"]) return Check();
+        if (args is ["--start-guard", var app]) return Process.Start(Environment.ProcessPath!, $"--guard {app}").Id;
         if (args is ["--guard", var id]) return Guard(int.Parse(id));
 
         using var only = new Mutex(true, "FloatingDesktop", out bool first);
         if (!first) return 0;
-        Process.Start(Environment.ProcessPath!, $"--guard {Environment.ProcessId}");
+        new Thread(KeepGuard) { IsBackground = true, Name = "Guard" }.Start();
         Taskbar.Keep();
         Update.CleanUp();
         try
@@ -36,7 +37,22 @@ static class Program
     /// The app's exit code when it wants to be started again.
     public const int Again = 77;
 
-    /// A second copy that waits for the app to end, even by a crash, and then brings the normal taskbar back.
+    /// There is always a second copy that watches this one. In between goes a third, which only tells the second one's number and ends: otherwise Task Manager would take the two for one app, and end both.
+    static void KeepGuard()
+    {
+        while (true)
+            try
+            {
+                using var between = Process.Start(Environment.ProcessPath!, $"--start-guard {Environment.ProcessId}");
+                between.WaitForExit();
+                using var guard = Process.GetProcessById(between.ExitCode);
+                guard.WaitForExit();
+            }
+            catch (ArgumentException) { Thread.Sleep(1000); } // already gone
+            catch (System.ComponentModel.Win32Exception) { return; } // the exe was moved
+    }
+
+    /// Waits for the app to end, even by a crash, and then brings the normal taskbar back.
     static int Guard(int id)
     {
         uint code = 0;
@@ -48,7 +64,14 @@ static class Program
             PInvoke.GetExitCodeProcess(handle, out code);
         }
         catch (ArgumentException) { } // already gone
-        if (code == Again) Process.Start(Environment.ProcessPath!); else Taskbar.GiveBack();
+        if (code == Again)
+            try
+            {
+                using var next = Process.Start(Environment.ProcessPath!);
+                if (!next.WaitForExit(10_000) || next.ExitCode is 0 or Again) return 0; // it runs, and has a guard of its own
+            }
+            catch (System.ComponentModel.Win32Exception) { } // the file was moved, or a virus scanner blocks it
+        Taskbar.GiveBack();
         return 0;
     }
 

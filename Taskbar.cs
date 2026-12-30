@@ -116,7 +116,7 @@ static class Taskbar
             Move(now.left + x - (button.left + button.right) / 2, Panels.DockTop);
             if (PInvoke.GetWindowRect(Window, out now)) shifted = now;
         }
-        catch (System.Runtime.InteropServices.COMException) { } // Explorer is busy: the menu opens a little beside it
+        catch (Exception problem) when (IsBusy(problem)) { } // the menu opens a little beside it
     }
 
     /// Now and then it goes back by itself.
@@ -152,7 +152,7 @@ static class Taskbar
     static readonly Lazy<IUIAutomation> automation = new(() => (IUIAutomation)new CUIAutomation8());
 
     /// Explorer is starting, or doesn't answer. .NET turns some of the answers into exceptions of its own.
-    static bool IsBusy(Exception problem) => problem is System.Runtime.InteropServices.COMException or InvalidCastException or NullReferenceException or TimeoutException or InvalidOperationException or NotSupportedException;
+    static bool IsBusy(Exception problem) => problem is System.Runtime.InteropServices.COMException or InvalidCastException or NullReferenceException or TimeoutException or InvalidOperationException or NotSupportedException or ArgumentException or UnauthorizedAccessException;
 
     /// Something in the taskbar is different now. Comes on any thread.
     public static event Action Changed = () => { };

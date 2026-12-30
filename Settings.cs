@@ -13,7 +13,7 @@ sealed class Settings
     public static event Action Changed = () => { };
 
     /// The dock, compared to the taskbar: 1 is the same size.
-    public double DockSize { get; set; } = 1;
+    public double DockSize { get; set => field = Math.Clamp(value, Dock.Smallest, Dock.Largest); } = 1;
     public bool DockMagnifies { get; set; }
     public bool DockIsWide { get; set; }
     public bool DockHides { get; set; }
@@ -37,20 +37,28 @@ sealed class Settings
     /// quietly: nothing has to look different now.
     public void Save(bool quietly = false)
     {
-        File.WriteAllText(Kept, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+        try { File.WriteAllText(Kept, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true })); }
+        catch (Exception problem) when (problem is IOException or UnauthorizedAccessException) { } // the choice holds until the app ends
         if (!quietly) Changed();
     }
 
-    const string Run = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", Name = "Floating Desktop";
+    const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run", Name = "Floating Desktop";
+    const string Switches = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; // the ones in Task Manager and in Settings
 
     /// Windows' own list of what starts with it is the only place for this.
     public static bool StartsWithWindows
     {
-        get => Registry.GetValue(Run, Name, null) is string command && command.Contains(Environment.ProcessPath!, StringComparison.OrdinalIgnoreCase);
+        get
+        {
+            using RegistryKey? list = Registry.CurrentUser.OpenSubKey(Run), switches = Registry.CurrentUser.OpenSubKey(Switches);
+            return list?.GetValue(Name) is string command && command.Contains(Environment.ProcessPath!, StringComparison.OrdinalIgnoreCase)
+                && !(switches?.GetValue(Name) is byte[] { Length: > 0 } off && off[0] % 2 == 1);
+        }
         set
         {
-            if (value) Registry.SetValue(Run, Name, $"\"{Environment.ProcessPath}\"");
-            else using (var list = Registry.CurrentUser.OpenSubKey(Run[(Run.IndexOf('\\') + 1)..], true)) list?.DeleteValue(Name, false);
+            using RegistryKey list = Registry.CurrentUser.CreateSubKey(Run), switches = Registry.CurrentUser.CreateSubKey(Switches);
+            if (value) list.SetValue(Name, $"\"{Environment.ProcessPath}\""); else list.DeleteValue(Name, false);
+            switches.DeleteValue(Name, false); // without one it is on
         }
     }
 }

@@ -59,7 +59,7 @@ partial class TopBar : Bar
         time = Part("Calendar and notifications", clock, Notices, new(0, Above, Dock.Gap - Space, Above));
         bell = Part("Notifications", Symbol("\uEA8F"), Notices);
         bell.Visibility = Visibility.Collapsed;
-        own = Part("Floating Desktop", new Grid { Children = { Symbol("\uE90E"), dot } }, OpenSettings);
+        own = Part("Floating Desktop", new Grid { Children = { Symbol("\uE90E"), dot } }, () => Toggle(own!, OpenSettings));
         foreach (var (part, name) in new[] { (own, "own"), (status, "status") }) Movable(part, name);
         Sort();
 
@@ -127,7 +127,7 @@ partial class TopBar : Bar
         return button;
     }
 
-    static void Toggle(Panels.Kind kind, Action open) { if (!Panels.WasOpen(kind)) open(); }
+    static void Toggle(object what, Action open) { if (!Panels.WasOpen(what)) open(); }
 
     /// The plate behind a button stays as long as what it opened.
     static void Hold(Button part, bool on) => ((Border)part.Content).Style = on ? (Style)App.Current.Resources["HeldPlate"] : null;
@@ -212,7 +212,7 @@ partial class TopBar : Bar
                 if (!others.TryGetValue(NameOf(icon), out var button))
                 {
                     others[NameOf(icon)] = button = Part(icon.Name, new Grid(), () => { });
-                    button.Click += (_, _) => { if (!dragging) { if (keyboard) OpenKeyboards(button); else _ = Taskbar.Press((string)button.DataContext); } };
+                    button.Click += (_, _) => { if (!dragging) { if (keyboard) Toggle(button, () => OpenKeyboards(button)); else _ = Taskbar.Press((string)button.DataContext); } };
                     Movable(button, NameOf(icon));
                 }
                 button.DataContext = icon.Name;
@@ -401,10 +401,9 @@ partial class TopBar : Bar
         ShowTray(); // what changed meanwhile
     }
 
-    /// Under a button, with that button's plate, and gone when the mouse goes down on the same button again.
+    /// Under a button, with that button's plate.
     void OpenBelow(FlyoutBase what, Button under)
     {
-        if (Panels.WasOpen(under)) return;
         what.Opening += (_, _) => Hold(under, true);
         what.Closed += (_, _) => Hold(under, false);
         Show(what, under);

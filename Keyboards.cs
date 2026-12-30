@@ -24,8 +24,19 @@ static unsafe class Keyboards
             if (got != 1) return found;
             if ((one.dwFlags & PInvoke.TF_IPP_FLAG_ENABLED) == 0 || one.catid != PInvoke.GUID_TFCAT_TIP_KEYBOARD) continue;
             var it = one;
-            var language = CultureInfo.GetCultureInfo(it.langid);
+            var language = Culture(it.langid);
             found.Add(new(language.DisplayName, Keys(switcher, it), Sign(language), () => Use(it)));
+        }
+    }
+
+    /// Languages without a number of their own, such as English (Germany), get one from Windows that only this PC knows.
+    static CultureInfo Culture(ushort id)
+    {
+        try { return CultureInfo.GetCultureInfo(id); }
+        catch (CultureNotFoundException)
+        {
+            var name = new char[85];
+            return CultureInfo.GetCultureInfo(new string(name, 0, Math.Max(0, PInvoke.LCIDToLocaleName(id, name, 0) - 1))); // it counts the zero at the end
         }
     }
 

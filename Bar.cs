@@ -336,6 +336,8 @@ abstract class Bar : Overlay
         else if (message is PInvoke.WM_DISPLAYCHANGE or PInvoke.WM_DPICHANGED) PlaceSoon();
         else if (message == PInvoke.WM_SETTINGCHANGE) App.Current.OnSettings();
         else if (message == PInvoke.WM_ENDSESSION && w.Value != 0) Taskbar.GiveBack(); // the user signs out
+        else if (message == PInvoke.WM_SYSCOMMAND && (w.Value & 0xFFF0) == PInvoke.SC_CLOSE) { Shown?.Hide(); return 0; } // Alt+F4 with a menu open is only for the menu
+        else if (message == PInvoke.WM_CLOSE) App.Current.Quit(); // another program, such as Task Manager, asks the app to end
         return base.OnMessage(message, w, l);
     }
 }

@@ -95,16 +95,19 @@ public partial class App : Application
         again = reading;
         if (reading || dock == null) return;
         reading = true;
-        do
+        try
         {
-            again = false;
-            if (await Task.Run(Taskbar.Read) is { } contents)
+            do
             {
-                dock!.Show(contents.Apps);
-                top!.Show(contents);
-            }
-        } while (again);
-        reading = false;
+                again = false;
+                if (await Task.Run(Taskbar.Read) is { } contents)
+                {
+                    dock!.Show(contents.Apps);
+                    top!.Show(contents);
+                }
+            } while (again);
+        }
+        finally { reading = false; }
     }
 
     /// Light or dark mode, the wallpaper or the region may have changed.

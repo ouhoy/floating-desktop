@@ -377,8 +377,7 @@ static unsafe class AppPanels
         {
             PInvoke.GetWindowRect(window, &all);
             if (PInvoke.DwmGetWindowAttribute(window, DWMWINDOWATTRIBUTE.DWMWA_EXTENDED_FRAME_BOUNDS, &seen, (uint)sizeof(RECT)).Failed) seen = all;
-            PInvoke.GetWindowRect(window, out again);
-        } while (!again.Equals(all)); // the app moved it in between
+        } while (PInvoke.GetWindowRect(window, out again) && !again.Equals(all)); // the app moved it in between
         int most = (int)(16 * Panels.Scale); // one of the two can still be from before a move
         if (((int[])[seen.left - all.left, seen.top - all.top, all.right - seen.right, all.bottom - seen.bottom]).Any(border => border < 0 || border > most)) seen = all;
         bool button = Apps.HasButton(window);
@@ -468,6 +467,7 @@ static unsafe class Keys
             taken = 0;
             return true;
         }
+        if (held != 0 && !Down(held)) held = 0; // it came up where no hook sees it, such as on the lock screen
         alone = false;
         if (key == taken) return true; // still held
         var number = key is >= VK_0 and <= VK_9 ? Number : null;

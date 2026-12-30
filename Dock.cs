@@ -362,7 +362,7 @@ partial class Dock : Bar
         }
 
         var front = Apps.Front();
-        calling.Remove(front);
+        calling.RemoveWhere(window => window == front || !PInvoke.IsWindowVisible(window));
         foreach (var (key, button) in apps) button.SetWindows(open.TryGetValue(key, out var app) ? app.Windows : [], front, calling);
         if (first) Appear();
         Keys.Number = order == null ? null : Go;
@@ -495,7 +495,11 @@ partial class Dock : Bar
         });
     }
 
-    void Save() => File.WriteAllLines(OrderFile, order!);
+    void Save()
+    {
+        try { File.WriteAllLines(OrderFile, order!); }
+        catch (Exception problem) when (problem is IOException or UnauthorizedAccessException) { } // the order holds until the app ends
+    }
 
     /// What is in the dock now, and what is not there at the moment behind the app it was behind before.
     public static List<string> Ordered(List<string>? before, List<string> now)
