@@ -35,7 +35,7 @@ partial class TopBar : Bar
     readonly Row row = new(); // what the user can put in another order
     readonly Border dot = new() { Width = 6, Height = 6, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, -3, 11), Visibility = Visibility.Collapsed, Style = (Style)App.Current.Resources["NewsDot"] };
     readonly Image picture = new() { Width = 18, Height = 18 };
-    readonly TextBlock degrees = Words(FontWeights.SemiBold), sky = Words(FontWeights.Normal), clock = Words(FontWeights.SemiBold);
+    readonly TextBlock degrees = Words(FontWeights.Medium), sky = Words(FontWeights.Normal), clock = Words(FontWeights.Medium);
     readonly Dictionary<Tray.Item, (Button Button, byte[] Drawn, ElementTheme Theme)> apps = [];
     readonly Dictionary<string, Button> others = []; // the keyboard language, a microphone in use, ...
     readonly SolidColorBrush cutOut = new(); // the wallpaper's colour, for the letters on the keyboard badge
@@ -239,7 +239,7 @@ partial class TopBar : Bar
             else if (icon.Colour is { } colour && Tint(colour) is { } tint) ((TextBlock)cell.Children[1]).Style = (Style)App.Current.Resources[tint];
         }
         if (icon.Text.FirstOrDefault(text => !IsSymbol(text)) is not { } percentage) { cell.ColumnSpacing = 0; return cell; }
-        var words = Words(FontWeights.SemiBold);
+        var words = Words(FontWeights.Medium);
         words.Text = percentage;
         Grid.SetColumn(words, 1);
         cell.Children.Add(words);

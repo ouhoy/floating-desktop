@@ -112,7 +112,9 @@ public partial class App : Application
     {
         top!.OnChoices();
         dock!.OnChoices();
-        if (taskbarHides != Settings.Now.DockHides) Taskbar.HidesItself = taskbarHides = Settings.Now.DockHides; // or the invisible taskbar would keep the place clear
+        if (taskbarHides == Settings.Now.DockHides) return;
+        bool hides = taskbarHides = Settings.Now.DockHides;
+        Task.Run(() => Taskbar.HidesItself = hides); // or the invisible taskbar would keep the place clear. It takes a moment to answer.
     }
 
     public void OpenSettings() => top!.OpenSettings();
