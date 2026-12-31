@@ -261,6 +261,8 @@ abstract class Bar : Overlay
     /// The one that is open, and what it belongs to.
     protected static FlyoutBase? Shown { get; private set; }
     static FrameworkElement? shownFor;
+    static HWND shownIn; // its window
+    public static bool HasMenu => Shown != null;
 
     /// Whatever is open closes when the mouse goes down on the bar.
     protected static void Pressable(FrameworkElement root)
@@ -287,7 +289,7 @@ abstract class Bar : Overlay
     protected void After(FlyoutBase menu, Action act) => menu.Closed += (_, _) => DispatcherQueue.TryEnqueue(() => act());
 
     /// Where it is, or at a point in it.
-    protected unsafe void Show(FlyoutBase what, FrameworkElement on, Windows.Foundation.Point? at = null)
+    protected void Show(FlyoutBase what, FrameworkElement on, Windows.Foundation.Point? at = null)
     {
         var theme = App.Light ? ElementTheme.Light : ElementTheme.Dark; // what it opens from can have other colours, because of the wallpaper
         Style Look(Type kind) => new(kind) { BasedOn = (Style)App.Current.Resources[$"Default{kind.Name}Style"], Setters = { new Setter(FrameworkElement.RequestedThemeProperty, theme), new Setter(FrameworkElement.MarginProperty, new Thickness(0, at == null ? 3 : 0, 0, 0)) } }; // with WinUI's own distance that makes 8, as for Windows' panels
@@ -301,17 +303,45 @@ abstract class Bar : Overlay
         what.ShouldConstrainToRootBounds = false;
         what.Placement = edge == PInvoke.ABE_BOTTOM ? FlyoutPlacementMode.Top : what is Flyout ? FlyoutPlacementMode.Bottom : FlyoutPlacementMode.BottomEdgeAlignedLeft;
         what.OverlayInputPassThroughElement = Content;
+        what.AreOpenCloseAnimationsEnabled = false; // it fades like Windows' own panels
         var user = PInvoke.GetForegroundWindow();
+        what.Opened += (_, _) => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => // WinUI only puts it in its place after this
+        {
+            if (Shown == what && !shownIn.IsNull) Fade.Come(shownIn, new(0, (int)((edge == PInvoke.ABE_TOP ? -8 : 8) * Scale)));
+        });
+        bool gone = false;
+        what.Closing += async (_, e) =>
+        {
+            if (gone || Shown != what) return;
+            gone = true;
+            int ms = Fade.Go(shownIn);
+            if (ms == 0) return;
+            e.Cancel = true;
+            await Task.Delay(ms);
+            what.Hide();
+        };
         what.Closed += (_, _) =>
         {
-            if (Shown == what) (Shown, MayTakeFocus) = (null, false);
-            uint process;
-            PInvoke.GetWindowThreadProcessId(PInvoke.GetForegroundWindow(), &process);
-            if (process == Environment.ProcessId) Panels.Focus(user); // unless the user clicked on another window
+            if (Shown != what) return; // another one is open already
+            (Shown, MayTakeFocus) = (null, false);
+            if (Panels.ProcessOf(PInvoke.GetForegroundWindow()) == Environment.ProcessId) Panels.Focus(user); // unless the user clicked on another window
         };
+        if (Shown is { } last) { Shown = null; last.Hide(); } // it is still fading out
         (Shown, shownFor, MayTakeFocus) = (what, on, true);
         Panels.Focus(Handle); // Windows only closes a menu on an outside click if its owner is in front
+        var before = Popups();
         what.ShowAt(on, new FlyoutShowOptions { Position = at });
+        shownIn = Popups().Except(before).FirstOrDefault();
+        if (!shownIn.IsNull) Fade.Come(shownIn, new(double.PositiveInfinity)); // not before it is in its place
+    }
+
+    /// The windows that WinUI makes for menus.
+    static List<HWND> Popups()
+    {
+        var all = new List<HWND>();
+        for (HWND window = default; !(window = PInvoke.FindWindowEx(default, window, "Microsoft.UI.Content.PopupWindowSiteBridge", null)).IsNull;)
+            if (Panels.ProcessOf(window) == Environment.ProcessId && Panels.Open(window)) all.Add(window);
+        return all;
     }
 
     /// A right-click on an empty part.

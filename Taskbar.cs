@@ -95,6 +95,7 @@ static class Taskbar
 
     public static void GiveBack()
     {
+        Fade.GiveBack();
         if (File.Exists(Kept) && File.ReadAllText(Kept).Split(' ') is [var edge, var hides])
         {
             HidesItself = hides == "True";

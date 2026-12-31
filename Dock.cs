@@ -22,8 +22,11 @@ static class Motion
     public const double TravelTime = 350;
     static readonly Windows.UI.ViewManagement.UISettings settings = new();
 
+    /// Whether the user wants animation effects.
+    public static bool On => settings.AnimationsEnabled || Fade.IsStill;
+
     /// Next to nothing when the user has turned off animation effects in Windows.
-    public static TimeSpan Time(double ms) => TimeSpan.FromMilliseconds(settings.AnimationsEnabled ? ms : 1);
+    public static TimeSpan Time(double ms) => TimeSpan.FromMilliseconds(On ? ms : 1);
 
     /// A movement up or down: where to be at which part of the time.
     public static void Jump(Visual visual, double ms, double wait, params ((Vector2 A, Vector2 B) Curve, float At, float Y)[] stops)

@@ -81,6 +81,7 @@ static class Panels
             await Taskbar.MoveTo(Taskbar.Top);
             menuX = null;
             long top = asked = Environment.TickCount64;
+            Fade.Arm();
             open();
             // Back before Windows makes room for the taskbar up there, which takes it a quarter of a second: every window would move. That is still better than a panel at the wrong edge, on a busy PC.
             while (opened < top && Environment.TickCount64 - top < 500) await Task.Delay(8);
@@ -108,6 +109,7 @@ static class Panels
             Focus(Taskbar.Window);
             while (Taskbar.IsAway && Environment.TickCount64 - asked < 500) await Task.Delay(8);
         }
+        Fade.Arm();
         open();
     }
 
@@ -208,6 +210,7 @@ static class Panels
 
     /// The right-click menu of something in the dock is open.
     public static bool HasMenu => !menu.IsNull && Open(menu);
+    public static bool HasPanel => panels.Keys.Any(Open);
     public static bool IsOpen(Kind kind) => panels.Any(panel => panel.Value == kind && Open(panel.Key));
 
     /// A mouse button went down on the top bar or the dock. As with the real taskbar, that closes whatever is open, and the focus goes back to the window the user was in. own: a menu of the bars' own that is open.
@@ -216,7 +219,8 @@ static class Panels
         if (clicking) return; // it is not the user's
         presses++;
         var open = panels.Where(panel => Open(panel.Key)).ToList();
-        shut = [.. open.Select(panel => (object)panel.Value).Distinct()];
+        var just = Fade.Pressed();
+        shut = [.. panels.Where(panel => Open(panel.Key) || just.Contains(panel.Key)).Select(panel => (object)panel.Value).Distinct()];
         if (own != null) shut.Add(own);
         if (Open(front) && !IsUsers(front) && Tray.IconOf(ProcessOf(front)) is { } icon) shut.Add(icon);
 
@@ -294,14 +298,13 @@ static class Panels
             if (window == Taskbar.Window) GiveFocusBack(); else if (users) user = window;
             return;
         }
-        uint process = ProcessOf(window);
         if (kind is not (Core or QuickWindow or WidgetsWindow or Popup)) return;
-        Watch(process);
-        if (kind != Popup) Place(window, kind, Program(process));
+        Watch(ProcessOf(window));
+        if (kind != Popup) Place(window, kind, Program(window));
         else if (PInvoke.IsWindowVisible(window) && PInvoke.GetWindowThreadProcessId(window, null) == PInvoke.GetWindowThreadProcessId(Taskbar.Window, null)) PlacePopup(window);
     }
 
-    static unsafe uint ProcessOf(HWND window)
+    public static unsafe uint ProcessOf(HWND window)
     {
         uint process;
         PInvoke.GetWindowThreadProcessId(window, &process);
@@ -327,15 +330,7 @@ static class Panels
     {
         PInvoke.GetWindowRect(window, out RECT now);
         if (now.Width < 40 || now.Height < 40) return;
-        Kind? panel = kind switch
-        {
-            QuickWindow => Kind.Quick,
-            WidgetsWindow => Kind.Widgets,
-            _ when program is "StartMenuExperienceHost" or "SearchHost" => Kind.Start,
-            _ when program == "ShellExperienceHost" && now.Height >= (DockTop - BarBottom) * 3 / 4 => Kind.Notices, // less is a notification that pops up; the list of all of them is taller
-            _ => null,
-        };
-        if (panel is not { } known)
+        if (KindOf(kind, program, now) is not { } known)
         {
             if (program != "ShellExperienceHost") return;
             int wide = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSCREEN), under = BarBottom - (int)(24 * Scale); // the window of a notification has 32 of space above it
@@ -353,14 +348,67 @@ static class Panels
         panels[window] = known;
         if (Open(window)) { opened = Environment.TickCount64; Follow(window, known); }
 
-        int y = now.top;
-        if (known == Kind.Widgets) y = BarBottom - (int)(8 * Scale);
-        else if (known is Kind.Quick or Kind.Notices) y = BarBottom - (int)Math.Round((known == Kind.Quick ? 5 : 1) * Scale); // they bring 13 and 9 of space with them, widgets 16, and everything else under the bar has 8
-        else if (known == Kind.Start && PInvoke.GetWindowRect(Taskbar.Window, out RECT taskbar) && Math.Abs(now.bottom - taskbar.top) <= 2) y = DockTop - now.Height;
-        if (now.top == y) return;
+        int y = RestOf(known, now);
+        if (now.top == y || Fade.Moves(window)) return;
         before.TryAdd(window, now);
         PInvoke.SetWindowPos(window, default, now.left, y, 0, 0, Move);
     }
+
+    static Kind? KindOf(string kind, string program, RECT place) => kind switch
+    {
+        QuickWindow => Kind.Quick,
+        WidgetsWindow => Kind.Widgets,
+        _ when program is "StartMenuExperienceHost" or "SearchHost" => Kind.Start,
+        _ when program == "ShellExperienceHost" && place.Height >= (DockTop - BarBottom) * 3 / 4 => Kind.Notices, // less is a notification that pops up; the list of all of them is taller
+        _ => null,
+    };
+
+    static int RestOf(Kind panel, RECT now) => panel switch
+    {
+        Kind.Widgets => BarBottom - (int)(8 * Scale),
+        Kind.Quick or Kind.Notices => BarBottom - (int)Math.Round((panel == Kind.Quick ? 5 : 1) * Scale), // they bring 13 and 9 of space with them, widgets 16, and everything else under the bar has 8
+        _ => PInvoke.GetWindowRect(Taskbar.Window, out RECT taskbar) && Math.Abs(now.bottom - taskbar.top) <= 2 ? DockTop - now.Height : now.top,
+    };
+
+    // For Fade, which asks from its own thread.
+
+    /// The windows of Windows' panels that are there all the time, open or not.
+    public static List<HWND> Known()
+    {
+        var all = new List<HWND>();
+        foreach (string kind in (string[])[Core, QuickWindow, WidgetsWindow])
+            for (HWND window = default; !(window = PInvoke.FindWindowEx(default, window, kind, null)).IsNull;)
+                if (kind != Core || Program(window) is "StartMenuExperienceHost" or "SearchHost" or "ShellExperienceHost") all.Add(window);
+        return all;
+    }
+
+    /// Where a window belongs.
+    public static int RestOf(HWND window, RECT now) => ClassOf(window) is Core or QuickWindow or WidgetsWindow && KindOf(ClassOf(window), Program(window), now) is { } panel ? RestOf(panel, now) : now.top;
+
+    /// How it fades in. Null for anything else, and for a notification that pops up.
+    public static Fade.Way? WayOf(HWND window)
+    {
+        string kind = ClassOf(window), program = kind == Core ? Program(window) : "";
+        if (kind != QuickWindow && kind != WidgetsWindow && program is not ("StartMenuExperienceHost" or "SearchHost" or "ShellExperienceHost")) return IsMenu(window) ? new(60, Closes: true) : null;
+        PInvoke.GetWindowRect(window, out RECT now);
+        return KindOf(kind, program, now) switch
+        {
+            Kind.Quick => new(0, (int)(-8 * Scale)),
+            Kind.Start => new(0, (int)(8 * Scale), Closes: true),
+            Kind.Notices => new(60),
+            Kind.Widgets => new(100),
+            _ => now.right >= PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSCREEN) ? null : new(0, (int)(8 * Scale), Closes: true), // an app's menu
+        };
+    }
+
+    /// The right-click menu of Start, or a part of it.
+    public static unsafe bool IsMenu(HWND window) => ClassOf(window) == Popup && PInvoke.GetWindowThreadProcessId(window, null) == PInvoke.GetWindowThreadProcessId(Taskbar.Window, null);
+
+    public static bool HasSize(HWND window) => PInvoke.GetWindowRect(window, out RECT now) && now.Height > 0;
+
+    /// Start and its search are two programs that open and close together.
+    public static bool Belong(HWND one, HWND other) => IsStart(one) && IsStart(other);
+    static bool IsStart(HWND window) => ClassOf(window) == Core && Program(window) is "StartMenuExperienceHost" or "SearchHost";
 
     static async void Follow(HWND window, Kind kind)
     {
@@ -386,11 +434,7 @@ static class Panels
         else if (!Open(menu) || ClassOf(menu) != Popup) PInvoke.ShowWindowAsync(window, SHOW_WINDOW_CMD.SW_HIDE);
     }
 
-    static string Program(uint id)
-    {
-        try { return Process.GetProcessById((int)id).ProcessName; }
-        catch (ArgumentException) { return ""; }
-    }
+    static string Program(HWND window) => Path.GetFileNameWithoutExtension(Apps.Program(window)) ?? "";
 
     public static unsafe bool Open(HWND window)
     {
@@ -503,7 +547,8 @@ static unsafe class Keys
     /// The Windows key and a number, from 0 for the first app. Null leaves it to Windows.
     public static volatile Action<int>? Number;
 
-    static readonly HOOKPROC onKey = OnKey; // kept here so that it is not cleaned up while Windows still calls it
+    static readonly HOOKPROC onKey = OnKey, onMouse = OnMouse; // kept here so that they are not cleaned up while Windows still calls them
+    static uint thread;
     static DispatcherQueue main = null!;
     static bool alone; // no other key was pressed since the Windows key went down
     static VIRTUAL_KEY held; // the Windows key that is down
@@ -516,8 +561,22 @@ static unsafe class Keys
         new Thread(() =>
         {
             using var hook = PInvoke.SetWindowsHookEx(WINDOWS_HOOK_ID.WH_KEYBOARD_LL, onKey, null, 0);
-            while (PInvoke.GetMessage(out MSG message, default, 0, 0) > 0) PInvoke.DispatchMessage(message);
+            IDisposable? mouse = null;
+            thread = PInvoke.GetCurrentThreadId();
+            while (PInvoke.GetMessage(out MSG message, default, 0, 0) > 0)
+                if (message.message != PInvoke.WM_APP) PInvoke.DispatchMessage(message);
+                else if (message.wParam != 0) mouse ??= PInvoke.SetWindowsHookEx(WINDOWS_HOOK_ID.WH_MOUSE_LL, onMouse, null, 0);
+                else { mouse?.Dispose(); mouse = null; }
         }) { IsBackground = true, Name = "Keys", Priority = ThreadPriority.Highest }.Start();
+    }
+
+    /// Something is open that a click may close. Only then, because each movement of the mouse waits for this too.
+    public static void Watch(bool on) => PInvoke.PostThreadMessage(thread, PInvoke.WM_APP, on ? 1u : 0, 0);
+
+    static LRESULT OnMouse(int code, WPARAM w, LPARAM l)
+    {
+        if (code == 0 && (uint)w.Value is PInvoke.WM_LBUTTONDOWN or PInvoke.WM_RBUTTONDOWN or PInvoke.WM_MBUTTONDOWN or PInvoke.WM_XBUTTONDOWN) Fade.Press(((MSLLHOOKSTRUCT*)l.Value)->pt);
+        return PInvoke.CallNextHookEx(default, code, w, l);
     }
 
     static LRESULT OnKey(int code, WPARAM w, LPARAM l)
@@ -534,11 +593,13 @@ static unsafe class Keys
             if (!down && !Down(key)) return true; // LetGo has said so already
             if (down && held == 0) alone = true;
             bool start = !down && alone && Taskbar.AtTop;
+            if (!down && alone && !start) Fade.Arm(); // Windows opens Start itself
             held = down || start ? key : 0; // Windows doesn't know yet that it came up
             if (!start) return false;
             main.TryEnqueue(() => Panels.FromBottom(() => { LetGo(); App.Press(VK_LWIN); })); // Start would open at the top
             return true;
         }
+        if (down && (key is VK_ESCAPE or VK_RETURN)) Fade.Press(null);
         if (!down)
         {
             if (key != taken) return false;

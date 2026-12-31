@@ -73,7 +73,7 @@ static class Apps
     }
 
     /// The path of the program a window belongs to.
-    static unsafe string? Program(HWND window)
+    public static unsafe string? Program(HWND window)
     {
         uint process, length = 1024;
         if (PInvoke.GetWindowThreadProcessId(window, &process) == 0) return null;

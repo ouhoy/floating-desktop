@@ -47,7 +47,7 @@ partial class Preview : Overlay
         root.PointerExited += (_, _) => Leave();
         wait = DispatcherQueue.GetForCurrentThread().CreateTimer();
         wait.IsRepeating = false;
-        wait.Tick += (_, _) => { if (leaving) Close(); else if (next != null && !Panels.HasMenu) Open(next); };
+        wait.Tick += (_, _) => { if (leaving) Close(); else if (next != null && !Panels.HasMenu && !Bar.HasMenu && !Panels.HasPanel) Open(next); };
     }
 
     public void SetLight(bool value)
