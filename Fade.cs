@@ -214,6 +214,7 @@ static unsafe class Fade
     static void Still(double ms)
     {
         bool was = IsStill;
+        _ = Motion.On; // this remembers what the user wants, before it can't be seen any more
         stillUntil = ms > 0 ? Now + ms : 0;
         if (was != IsStill) Turn(!IsStill, !IsStill && !watching);
     }
