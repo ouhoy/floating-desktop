@@ -92,6 +92,29 @@ static class Panels
         finally { moving.Release(); }
     }
 
+    /// Quick settings lays out each of its pages for the edge the taskbar is on, not only the first one. Without this, a page opened from it would be outside of its window.
+    /// Returns once the taskbar is there, mostly after 0.03 s. Windows holds back the click or key until then, because quick settings can look at the taskbar at once.
+    public static void TurnPage()
+    {
+        var there = new TaskCompletionSource();
+        Task.Run(async () =>
+        {
+            await moving.WaitAsync();
+            try
+            {
+                await Taskbar.MoveTo(Taskbar.Top);
+                there.SetResult();
+                await Task.Delay(120);
+                await Taskbar.MoveTo(Taskbar.Bottom); // soon enough, as above
+                moved = Environment.TickCount64;
+            }
+            finally { moving.Release(); }
+        });
+        there.Task.Wait(200); // Windows would go on without an answer after 0.3 s
+    }
+
+    public static bool IsQuick(HWND window) => ClassOf(PInvoke.GetAncestor(window, GET_ANCESTOR_FLAGS.GA_ROOT)) == QuickWindow;
+
     /// Opens something that belongs above the dock. at: the middle of the icon whose menu it is, which opens from the taskbar's own window.
     public static async void FromBottom(Action open, int? at = null)
     {
@@ -335,7 +358,12 @@ static class Panels
             if (program != "ShellExperienceHost") return;
             int wide = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSCREEN), under = BarBottom - (int)(24 * Scale); // the window of a notification has 32 of space above it
             // A notification comes in from the right, above where the taskbar is. Their list is under the bar, and so are they.
-            if (now.right >= wide) { if (now.top > DockTop / 2) PInvoke.SetWindowPos(window, default, now.left, under, 0, 0, Move); }
+            if (now.right >= wide)
+            {
+                if (now.top <= DockTop / 2) return;
+                PInvoke.SetWindowRgn(window, PInvoke.CreateRectRgn(0, BarBottom - under, now.Width, DockTop), false); // that space would take the clicks of the top bar
+                PInvoke.SetWindowPos(window, default, now.left, under, 0, 0, Move);
+            }
             // The menu of an app opens above its button on the invisible taskbar, and that is somewhere else than its icon in the dock.
             else if (menuX is { } middle && (window == menu || Environment.TickCount64 - asked < 1500))
             {
@@ -414,6 +442,8 @@ static class Panels
     {
         if (!followed.Add(window)) return;
         Changed(kind, true);
+        bool watch = kind == Kind.Quick && !Motion.On; // for TurnPage. Otherwise Fade does.
+        if (watch) Keys.Watch(true);
         await Task.Delay(100);
         for (int i = 0; i < 10 && Open(window) && IsUsers(PInvoke.GetForegroundWindow()); i++) // or it wouldn't notice a click elsewhere
         {
@@ -422,6 +452,7 @@ static class Panels
         }
         while (Open(window)) await Task.Delay(60);
         followed.Remove(window);
+        if (watch) Keys.Watch(false);
         if (!IsOpen(kind)) Changed(kind, false);
     }
 
@@ -576,6 +607,7 @@ static unsafe class Keys
     static LRESULT OnMouse(int code, WPARAM w, LPARAM l)
     {
         if (code == 0 && (uint)w.Value is PInvoke.WM_LBUTTONDOWN or PInvoke.WM_RBUTTONDOWN or PInvoke.WM_MBUTTONDOWN or PInvoke.WM_XBUTTONDOWN) Fade.Press(((MSLLHOOKSTRUCT*)l.Value)->pt);
+        if (code == 0 && w.Value == PInvoke.WM_LBUTTONUP && Panels.IsQuick(PInvoke.WindowFromPoint(((MSLLHOOKSTRUCT*)l.Value)->pt))) Panels.TurnPage();
         return PInvoke.CallNextHookEx(default, code, w, l);
     }
 
@@ -600,6 +632,7 @@ static unsafe class Keys
             return true;
         }
         if (down && (key is VK_ESCAPE or VK_RETURN)) Fade.Press(null);
+        if (down && (key is VK_RETURN or VK_SPACE) && Panels.IsQuick(PInvoke.GetForegroundWindow())) Panels.TurnPage();
         if (!down)
         {
             if (key != taken) return false;

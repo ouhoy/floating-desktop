@@ -64,7 +64,7 @@ Every panel and menu opens the same way: it fades in where it belongs, with the 
 
 The dock keeps the order of its icons in `%LOCALAPPDATA%\FloatingDesktop\order.txt`, from the first time you drag one. Win+1 to Win+0 then follow that order. Delete the file to get the order of the taskbar back. Your settings and the order of the top bar are in `settings.json` in the same folder.
 
-Windows lays its panels out from the edge the taskbar is on. So while a panel of the top bar is open, the app sets the taskbar's position (Settings > Personalization > Taskbar) to the top, and right after that back to the bottom. When you quit, you get back the position you had.
+Windows lays its panels out from the edge the taskbar is on. So while a panel of the top bar is open, the app sets the taskbar's position (Settings > Personalization > Taskbar) to the top, and right after that back to the bottom. It does the same for a moment when you click inside quick settings, because each of its pages is laid out anew. When you quit, you get back the position you had.
 
 | File | What it does |
 | --- | --- |

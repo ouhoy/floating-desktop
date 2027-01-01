@@ -132,7 +132,7 @@ static unsafe class Fade
             var open = veils.Where(veil => veil.Value.Step is Step.Coming or Step.In or Step.Open).ToList();
             bool inside = open.Any(veil => ThreadOf(veil.Key) == ThreadOf(at) || Panels.Belong(veil.Key, at));
             if (inside ? open.Any(veil => veil.Value.Way.Closes) : open.Count > 0) Still(300);
-            pressed = (Environment.TickCount64, [.. open.Select(veil => veil.Key)]);
+            pressed = (Environment.TickCount64, Panels.ProcessOf(at) == Environment.ProcessId ? [.. open.Select(veil => veil.Key)] : []);
             if (inside || at.IsNull || Panels.ProcessOf(at) != Environment.ProcessId && Has(at, WINDOW_EX_STYLE.WS_EX_NOACTIVATE)) return; // the keyboard on the screen closes nothing
             foreach (var veil in open) Go(veil.Value);
         }
@@ -141,7 +141,7 @@ static unsafe class Fade
 
     static (long At, HWND[] Open) pressed = (0, []);
 
-    /// What was open when the mouse button went down, for whatever gets that click: it may have closed by then. Only once for each click.
+    /// What was open when the mouse button went down on a bar, which gets to know of it later: it may have closed by then. Only once for each click.
     public static HWND[] Pressed()
     {
         lock (veils)
