@@ -87,6 +87,7 @@ static class Panels
             // Back before Windows makes room for the taskbar up there, which takes it a quarter of a second: every window would move. That is still better than a panel at the wrong edge, on a busy PC.
             while (opened < top && Environment.TickCount64 - top < 500) await Task.Delay(8);
             await Task.Delay(20);
+            if (Taskbar.HidesItself && IsOpen(Kind.Quick)) return; // it only hides at the bottom, and that empties quick settings. Follow brings it back. The windows make room for it meanwhile.
             await Taskbar.MoveTo(Taskbar.Bottom);
             moved = Environment.TickCount64;
         }
@@ -97,6 +98,7 @@ static class Panels
     /// Returns once the taskbar is there, mostly after 0.03 s. Windows holds back the click or key until then, because quick settings can look at the taskbar at once.
     public static void TurnPage()
     {
+        if (Taskbar.HidesItself && Taskbar.AtTop) return; // it stays there
         var there = new TaskCompletionSource();
         Task.Run(async () =>
         {
@@ -124,15 +126,16 @@ static class Panels
         try
         {
             (menu, menuX) = (default, at);
+            if (at != null && (Taskbar.AtTop || Taskbar.IsAway)) // it hides itself, and a menu only opens from it when it is out. Changing sides brings it out.
+            {
+                await Taskbar.MoveTo(Taskbar.Top);
+                await Taskbar.MoveTo(Taskbar.Bottom);
+                moved = Environment.TickCount64;
+            }
             if (at != null && moved + 250 - Environment.TickCount64 is var rest and > 0) await Task.Delay((int)rest); // while the taskbar still arranges itself, it closes its own menus again
         }
         finally { moving.Release(); }
         asked = Environment.TickCount64;
-        if (at != null && Taskbar.IsAway) // it hides itself, and a menu only opens from it when it is out. The focus brings it out.
-        {
-            Focus(Taskbar.Window);
-            while (Taskbar.IsAway && Environment.TickCount64 - asked < 500) await Task.Delay(8);
-        }
         Fade.Arm();
         open();
     }
@@ -466,6 +469,11 @@ static class Panels
         }
         followed.Remove(window);
         if (!IsOpen(kind)) Changed(kind, false);
+        if (kind != Kind.Quick || !Taskbar.HidesItself) return;
+        do await Task.Delay(100); while (HasPanel || HasMenu || Environment.TickCount64 - asked < 1000 || Environment.TickCount64 - opened < 1000); // something that is just opening would close again
+        await moving.WaitAsync();
+        try { if (Taskbar.AtTop) await Taskbar.MoveTo(Taskbar.Bottom); }
+        finally { moved = Environment.TickCount64; moving.Release(); }
     }
 
     /// The right-click menu of Start, its submenu, or a label that the invisible taskbar shows for itself.

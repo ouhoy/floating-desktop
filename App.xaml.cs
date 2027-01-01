@@ -73,6 +73,7 @@ public partial class App : Application
             clock.Interval = TimeSpan.FromMilliseconds(1005 - DateTime.Now.Millisecond); // right after the second changes
             top.Tick();
             if (++seconds % (Taskbar.Speaks ? 30 : 3) == 0) Refresh(); // 30: just in case
+            if (seconds % 5 == 0 && top.AppWindow.IsVisible) Panels.Prepare(); // while the taskbar is away, it tells nothing new, such as the battery
             oldScale = top.HasOldScale ? oldScale + 1 : 0;
             if (oldScale == 2) Quit(startAgain: true); // new windows are the only way to the new scale
         };
@@ -105,9 +106,17 @@ public partial class App : Application
                 {
                     dock!.Show(contents.Apps);
                     top!.Show(contents);
-                    filled = true;
+                    if (!filled)
+                    {
+                        filled = true;
+                        OnChoices();
+                    }
                 }
-                else if (!filled) again = true; // the dock is still empty
+                else if (!filled)
+                {
+                    again = true; // the dock is still empty
+                    Panels.Prepare(); // Windows empties a taskbar that hides itself until it comes out again
+                }
                 if (again) await Task.Delay(200); // Explorer reports each of hundreds of changes when its taskbar has changed sides, and only gets to it while nobody reads
             } while (again);
         }
@@ -127,7 +136,7 @@ public partial class App : Application
     {
         top!.OnChoices();
         dock!.OnChoices();
-        if (taskbarHides == Settings.Now.DockHides) return;
+        if (!filled || taskbarHides == Settings.Now.DockHides) return; // once it hides itself, Windows empties it, and the dock reads it first
         bool hides = taskbarHides = Settings.Now.DockHides;
         Task.Run(() => Taskbar.HidesItself = hides); // or the invisible taskbar would keep the place clear. It takes a moment to answer.
     }

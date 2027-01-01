@@ -65,20 +65,23 @@ static class Taskbar
 
     public static bool AtTop => PInvoke.GetWindowRect(Window, out RECT place) && place.top <= 0 && place.Height < PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CYSCREEN) / 2;
 
-    /// With this it takes no room on the screen, for when the dock takes none either.
+    /// With this it takes no room on the screen, for when the dock takes none either. Windows only tells until the top bar takes the taskbar's place for other programs.
     public static unsafe bool HidesItself
     {
         get
         {
             var data = new APPBARDATA { cbSize = (uint)sizeof(APPBARDATA) };
-            return ((uint)PInvoke.SHAppBarMessage(PInvoke.ABM_GETSTATE, ref data) & PInvoke.ABS_AUTOHIDE) != 0;
+            return hidesItself ??= ((uint)PInvoke.SHAppBarMessage(PInvoke.ABM_GETSTATE, ref data) & PInvoke.ABS_AUTOHIDE) != 0;
         }
         set
         {
+            hidesItself = value;
             var data = new APPBARDATA { cbSize = (uint)sizeof(APPBARDATA), lParam = value ? (int)PInvoke.ABS_AUTOHIDE : 0 };
             PInvoke.SHAppBarMessage(PInvoke.ABM_SETSTATE, ref data);
         }
     }
+
+    static bool? hidesItself;
 
     /// It hides itself, and is out of the screen now.
     public static bool IsAway => PInvoke.GetWindowRect(Window, out RECT place) && place.top > PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CYSCREEN) - place.Height;
@@ -89,7 +92,8 @@ static class Taskbar
     public static void Keep()
     {
         Directory.CreateDirectory(Program.Folder);
-        if (!File.Exists(Kept)) File.WriteAllText(Kept, $"{Edge} {HidesItself}");
+        bool hides = HidesItself; // as long as Windows still tells
+        if (!File.Exists(Kept)) File.WriteAllText(Kept, $"{Edge} {hides}");
         Edge = Bottom;
     }
 
@@ -268,11 +272,19 @@ static class Taskbar
     public const string Widgets = "WidgetsButton";
 
     /// name: an app's id as "Appid: …", the widgets button, or what a status icon is called.
-    static Task Ask(string name, Action<IUIAutomationElement> action) => Task.Run(() =>
+    static Task Ask(string name, Action<IUIAutomationElement> action) => Task.Run(async () =>
     {
         try
         {
-            if (Find(name == Widgets || name.StartsWith("Appid: ") ? UIA_PROPERTY_ID.UIA_AutomationIdPropertyId : UIA_PROPERTY_ID.UIA_NamePropertyId, name) is { } element) action(element);
+            for (int i = 0; i < 40; i++) // one that hides itself has no buttons until a moment after it has come out
+            {
+                if (Find(name == Widgets || name.StartsWith("Appid: ") ? UIA_PROPERTY_ID.UIA_AutomationIdPropertyId : UIA_PROPERTY_ID.UIA_NamePropertyId, name) is { } element)
+                {
+                    action(element);
+                    return;
+                }
+                await Task.Delay(20);
+            }
         }
         catch (Exception problem) when (IsBusy(problem)) { } // or the button just went away
     });

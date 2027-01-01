@@ -164,7 +164,7 @@ abstract class Bar : Overlay
         RECT Strip(int height) => edge == PInvoke.ABE_TOP ? new RECT(0, 0, ScreenWidth, height) : new RECT(0, ScreenHeight - height, ScreenWidth, ScreenHeight);
         var keep = data.rc = Strip(kept);
         PInvoke.SHAppBarMessage(PInvoke.ABM_QUERYPOS, ref data); // the invisible taskbar already keeps part of the bottom clear
-        if (edge == PInvoke.ABE_TOP) data.rc.bottom = keep.bottom; else data.rc.top = Math.Min(keep.top, data.rc.bottom);
+        if (edge == PInvoke.ABE_TOP) data.rc = keep; else data.rc.top = Math.Min(keep.top, data.rc.bottom); // at the top it is only there for a moment
         if (!data.rc.Equals(place))
         {
             place = data.rc;
