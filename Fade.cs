@@ -7,7 +7,7 @@ using Windows.Win32.UI.WindowsAndMessaging;
 namespace FloatingDesktop;
 
 /// How everything opens and closes. Windows slides each of its panels and menus in from a side of its own, and out to another one again.
-/// Here all of them do the same: they fade in where they belong, with the last few pixels of a movement, and fade out.
+/// Here all of them do the same: they fade in where they belong, with the last few pixels of a movement, and fade out. Only the notifications slide in from the side and out again, as they always did.
 /// Windows' own movement still happens, but nobody sees it. This has a thread of its own, because the others wait for Explorer at times.
 static unsafe class Fade
 {
@@ -16,8 +16,8 @@ static unsafe class Fade
     static double MoveTime => Motion.On ? 220 : 1;
 
     /// wait: how long Windows' own movement goes too far to be seen, in ms. From: how far from its place it starts, for those that Windows doesn't move.
-    /// Closes: a click inside closes it too, as in a menu.
-    public readonly record struct Way(double Wait, int From = 0, bool Closes = false);
+    /// Closes: a click inside closes it too, as in a menu. Side: From is to the right of its place, and it slides in all the way instead of fading.
+    public readonly record struct Way(double Wait, int From = 0, bool Closes = false, bool Side = false);
 
     enum Step { Armed, Coming, In, Open, Out }
 
@@ -25,8 +25,8 @@ static unsafe class Fade
     {
         public Step Step = step;
         public double Since = Now, Before = 1; // when this step began, in ms, and how much of the window there was to see then
-        public double Alpha;
-        public int Rest, At; // where the window belongs, and where it is
+        public double Alpha; // for one that slides, how much of the way it has behind it
+        public System.Drawing.Point Rest; // where this app's own belong
         public bool Focused; // it has had the focus, so it closes when that goes
         public Way Way;
     }
@@ -158,7 +158,7 @@ static unsafe class Fade
     /// Everything as Windows had it.
     public static void GiveBack()
     {
-        foreach (var window in Panels.Known()) if (IsCovered(window)) Show(window, 1);
+        foreach (var window in Panels.Known()) if (IsCovered(window)) Uncover(window);
         Turn(true, true);
     }
 
@@ -178,10 +178,30 @@ static unsafe class Fade
     static void Uncover(HWND window)
     {
         veils.Remove(window);
+        if (PInvoke.GetWindowRect(window, out RECT now) && Panels.RestOf(window, now)?.X is { } x && x < now.left) // it slid out, and Windows would leave it there: it would open out of the screen
+            PInvoke.SetWindowPos(window, default, x, now.top, 0, 0, Panels.Move | SET_WINDOW_POS_FLAGS.SWP_ASYNCWINDOWPOS);
         Show(window, 1);
     }
 
     static void Show(HWND window, double alpha) => PInvoke.SetLayeredWindowAttributes(window, default, (byte)Math.Round(255 * alpha), LAYERED_WINDOW_ATTRIBUTES_FLAGS.LWA_ALPHA);
+
+    /// One that slides only fades on its way out, because Windows hides it before it is all the way there.
+    static void Show(HWND window, Veil veil, double alpha)
+    {
+        veil.Alpha = alpha;
+        if (veil.Way.Side) Put(window, veil, veil.Way.From * (1 - alpha), 0);
+        Show(window, veil.Way.Side && veil.Step == Step.In ? 1 : alpha);
+    }
+
+    /// So far from its place, in pixels. Returns whether it was to the right of it before.
+    static bool Put(HWND window, Veil veil, double right, double down)
+    {
+        PInvoke.GetWindowRect(window, out RECT now); // each time: Start can still change its height
+        var place = Panels.RestOf(window, now) ?? veil.Rest;
+        var (x, y) = (place.X + (int)Math.Round(right), place.Y + (int)Math.Round(down));
+        if ((x, y) != (now.left, now.top)) PInvoke.SetWindowPos(window, default, x, y, 0, 0, Panels.Move | SET_WINDOW_POS_FLAGS.SWP_ASYNCWINDOWPOS);
+        return now.left > place.X;
+    }
 
     static uint ThreadOf(HWND window) => PInvoke.GetWindowThreadProcessId(window, null);
 
@@ -248,23 +268,20 @@ static unsafe class Fade
                     }
                     else if (time > 2000) Uncover(window);
                 }
-                else if (veil.Step == Step.Coming && time >= veil.Way.Wait)
+                else if (veil.Step == Step.Coming && time >= veil.Way.Wait && (!veil.Way.Side || Put(window, veil, veil.Way.From, 0) || time > 500)) // invisible until it is at the side: it only moves when its program gets to it
                 {
                     PInvoke.GetWindowRect(window, out RECT place);
-                    (veil.Step, veil.Since, veil.Rest, veil.At, time) = (Step.In, now, Panels.RestOf(window, place), place.top, 0);
+                    (veil.Step, veil.Since, veil.Rest, time) = (Step.In, now, new(place.left, place.top), 0);
                 }
                 else if (veil.Step == Step.Out)
                 {
-                    if (time > (ThreadOf(PInvoke.GetForegroundWindow()) == ThreadOf(window) ? 400 : 2000)) { veil.Focused = false; Come(window, veil, veil.Way with { Wait = 0, From = 0 }); } // it hasn't closed after all
-                    else if (veil.Alpha > 0) Show(window, veil.Alpha = Math.Max(0, veil.Before * (1 - time / OutTime)));
+                    if (time > (ThreadOf(PInvoke.GetForegroundWindow()) == ThreadOf(window) ? 400 : 2000)) { veil.Focused = false; Come(window, veil, veil.Way with { Wait = 0, From = veil.Way.Side ? veil.Way.From : 0 }); } // it hasn't closed after all
+                    else if (veil.Alpha > 0) Show(window, veil, Math.Max(0, veil.Before * (1 - time / OutTime)));
                 }
                 if (veil.Step != Step.In) continue;
-                if (veil.Way.From != 0)
-                {
-                    int at = veil.Rest + (int)Math.Round(veil.Way.From * Math.Pow(1 - Math.Min(1, time / MoveTime), 3));
-                    if (at != veil.At) PInvoke.SetWindowPos(window, default, Left(window), veil.At = at, 0, 0, Panels.Move | SET_WINDOW_POS_FLAGS.SWP_ASYNCWINDOWPOS);
-                }
-                Show(window, veil.Alpha = Math.Min(1, time / InTime));
+                double left = Math.Pow(1 - Math.Min(1, time / MoveTime), 3); // of the movement
+                if (veil.Way.From != 0 && !veil.Way.Side) Put(window, veil, 0, veil.Way.From * left);
+                Show(window, veil, veil.Way.Side ? 1 - left : Math.Min(1, time / InTime));
                 if (time > MoveTime) veil.Step = Step.Open;
             }
             if (watching != (watching = veils.Values.Any(veil => veil.Step != Step.Armed)))
@@ -275,8 +292,6 @@ static unsafe class Fade
             return moving = IsStill || veils.Values.Any(veil => veil.Step != Step.Open);
         }
     }
-
-    static int Left(HWND window) { PInvoke.GetWindowRect(window, out RECT place); return place.left; }
 
     /// It is on its way to its place, so nothing else should put it there.
     public static bool Moves(HWND window) { lock (veils) return veils.TryGetValue(window, out var veil) && veil.Step == Step.In && veil.Way.From != 0; }

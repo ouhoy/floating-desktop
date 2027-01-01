@@ -288,6 +288,7 @@ static class Panels
     {
         Settle();
         for (long since = Environment.TickCount64; HasPanel && !panels.ContainsKey(PInvoke.GetForegroundWindow()) && Environment.TickCount64 - since < 300;) await Task.Delay(8); // one that is still closing takes the next one with it
+        if (shut.Contains(Kind.Notices)) await Task.Delay(150); // these do so for a moment after they are gone
         if (PInvoke.PostMessage(PInvoke.GetForegroundWindow(), Hello, 0, 0)) return;
         var (desktop, before) = (PInvoke.GetShellWindow(), user);
         for (int i = 0; i < 20 && front != desktop; i++)
@@ -397,7 +398,7 @@ static class Panels
     {
         Kind.Widgets => BarBottom - (int)(8 * Scale),
         Kind.Quick or Kind.Notices => BarBottom - (int)Math.Round((panel == Kind.Quick ? 5 : 1) * Scale), // they bring 13 and 9 of space with them, widgets 16, and everything else under the bar has 8
-        _ => Math.Min(now.top, DockTop - now.Height), // Windows puts it on top of its taskbar, which is lower than the dock. And where it was when it closed in the middle of its animation, it stays: over the dock, it would take the clicks.
+        _ => DockTop - now.Height, // never by where it is now: Windows keeps the top when it changes the height, and where it was when it closed in the middle of its animation
     };
 
     // For Fade, which asks from its own thread.
@@ -412,10 +413,15 @@ static class Panels
         return all;
     }
 
-    /// Where a window belongs.
-    public static int RestOf(HWND window, RECT now) => ClassOf(window) is Core or QuickWindow or WidgetsWindow && KindOf(ClassOf(window), Program(window), now) is { } panel ? RestOf(panel, now) : now.top;
+    /// Where a window of Windows' own belongs. Null for anything else.
+    public static System.Drawing.Point? RestOf(HWND window, RECT now)
+    {
+        if (ClassOf(window) is not (Core or QuickWindow or WidgetsWindow)) return null;
+        var panel = KindOf(ClassOf(window), Program(window), now) ?? Kind.Start; // the menu of an app is above the dock, too
+        return new(panel == Kind.Notices ? PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSCREEN) - now.Width : now.left, RestOf(panel, now));
+    }
 
-    /// How it fades in. Null for anything else, and for a notification that pops up.
+    /// How it opens. Null for anything else, and for a notification that pops up.
     public static Fade.Way? WayOf(HWND window)
     {
         string kind = ClassOf(window), program = kind == Core ? Program(window) : "";
@@ -425,7 +431,7 @@ static class Panels
         {
             Kind.Quick => new(0, (int)(-8 * Scale)),
             Kind.Start => new(0, (int)(8 * Scale), Closes: true),
-            Kind.Notices => new(60),
+            Kind.Notices => PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXVIRTUALSCREEN) + PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_XVIRTUALSCREEN) > PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSCREEN) ? new(60) : new(0, now.Width, Side: true), // not across another screen
             Kind.Widgets => new(100),
             _ => now.right >= PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSCREEN) ? null : new(0, (int)(8 * Scale), Closes: true), // an app's menu
         };

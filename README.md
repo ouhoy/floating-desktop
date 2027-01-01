@@ -60,7 +60,7 @@ It is a WinUI 3 app with the taskbar's own acrylic. The real taskbar keeps runni
 
 The movements of the dock follow the real taskbar, measured from films of it at 60 pictures per second. If animation effects are turned off in Windows, the dock does not animate either.
 
-Every panel and menu opens the same way: it fades in where it belongs, with the last few pixels of a movement, and fades out when you click elsewhere. Windows would slide each one in from a side of its own. So the app keeps a panel invisible until it is in its place, and turns off Windows' own animations while something opens or closes. That is not saved, so your setting stays as it is.
+Every panel and menu opens the same way: it fades in where it belongs, with the last few pixels of a movement, and fades out when you click elsewhere. Only the notifications still slide in from the right. Windows would slide each one in from a side of its own. So the app keeps a panel invisible until it is in its place, and turns off Windows' own animations while something opens or closes. That is not saved, so your setting stays as it is.
 
 The dock keeps the order of its icons in `%LOCALAPPDATA%\FloatingDesktop\order.txt`, from the first time you drag one. Win+1 to Win+0 then follow that order. Delete the file to get the order of the taskbar back. Your settings and the order of the top bar are in `settings.json` in the same folder.
 
@@ -72,7 +72,7 @@ Windows lays its panels out from the edge the taskbar is on. So while a panel of
 | `Dock.cs`, `TopBar.cs`, `Preview.cs` | What you see |
 | `Taskbar.cs`, `Apps.cs` | Reading the real taskbar, the open windows and the app icons |
 | `Panels.cs` | Opening Windows' own panels in the right place and direction, the keyboard shortcuts for them, and moving the panels of your apps under their icons |
-| `Fade.cs` | Fading every panel and menu in and out the same way |
+| `Fade.cs` | How every panel and menu opens and closes |
 | `Tray.cs` | The icons of your apps |
 | `Settings.cs`, `SettingsPanel.cs` | What you can change, and the panel for it |
 | `Update.cs` | Finding and installing new versions |
