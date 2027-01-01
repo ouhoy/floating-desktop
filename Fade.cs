@@ -48,6 +48,7 @@ static unsafe class Fade
 
     public static void Start()
     {
+        GiveBack(); // if the app was ended while something faded, that is still open and invisible
         using var ready = new ManualResetEventSlim();
         new Thread(() =>
         {
