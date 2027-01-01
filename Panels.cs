@@ -286,6 +286,7 @@ static class Panels
     static async Task Reach()
     {
         Settle();
+        for (long since = Environment.TickCount64; HasPanel && !panels.ContainsKey(PInvoke.GetForegroundWindow()) && Environment.TickCount64 - since < 300;) await Task.Delay(8); // one that is still closing takes the next one with it
         if (PInvoke.PostMessage(PInvoke.GetForegroundWindow(), Hello, 0, 0)) return;
         var (desktop, before) = (PInvoke.GetShellWindow(), user);
         for (int i = 0; i < 20 && front != desktop; i++)
@@ -450,7 +451,14 @@ static class Panels
             Focus(window);
             await Task.Delay(50);
         }
-        while (Open(window)) await Task.Delay(60);
+        for (int left = 0; Open(window); await Task.Delay(60))
+        {
+            left = kind is Kind.Quick or Kind.Notices && IsUsers(PInvoke.GetForegroundWindow()) ? left + 1 : 0;
+            if (left != 10) continue; // another panel had the focus while this one opened, and now that is gone: it would stay open for good
+            Focus(window);
+            await Task.Delay(50);
+            if (PInvoke.GetForegroundWindow() == window) App.Press(VK_ESCAPE); // Windows wouldn't let this app take the focus away again
+        }
         followed.Remove(window);
         if (watch) Keys.Watch(false);
         if (!IsOpen(kind)) Changed(kind, false);
