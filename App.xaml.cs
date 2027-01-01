@@ -107,11 +107,8 @@ public partial class App : Application
                     top!.Show(contents);
                     filled = true;
                 }
-                else if (!filled) // the dock is still empty
-                {
-                    await Task.Delay(150);
-                    again = true;
-                }
+                else if (!filled) again = true; // the dock is still empty
+                if (again) await Task.Delay(200); // Explorer reports each of hundreds of changes when its taskbar has changed sides, and only gets to it while nobody reads
             } while (again);
         }
         finally { reading = false; }
