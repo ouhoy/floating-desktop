@@ -14,7 +14,7 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.5.0</Version>
+    <Version>0.5.1</Version>
     <AssemblyTitle>Floating Desktop</AssemblyTitle> <!-- its name in Task Manager and among the startup apps -->
     <Product>Floating Desktop</Product>
     <ApplicationIcon>icon.ico</ApplicationIcon>
