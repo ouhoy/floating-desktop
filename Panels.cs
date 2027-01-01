@@ -49,6 +49,7 @@ static class Panels
         var front = PInvoke.GetForegroundWindow();
         if (IsUsers(front)) user = front;
         Keys.Start(DispatcherQueue.GetForCurrentThread());
+        DispatcherQueue.GetForCurrentThread().TryEnqueue(() => { foreach (var window in Known()) if (Open(window)) Place(window, ClassOf(window), Program(window)); }); // open from before, when the bars are there
         Address("ms-actioncenter:", verb: "nothing"); // does nothing, but the first time takes Windows three times as long, and now that isn't the user's first click
     }
 
