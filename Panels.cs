@@ -395,7 +395,7 @@ static class Panels
     {
         Kind.Widgets => BarBottom - (int)(8 * Scale),
         Kind.Quick or Kind.Notices => BarBottom - (int)Math.Round((panel == Kind.Quick ? 5 : 1) * Scale), // they bring 13 and 9 of space with them, widgets 16, and everything else under the bar has 8
-        _ => PInvoke.GetWindowRect(Taskbar.Window, out RECT taskbar) && Math.Abs(now.bottom - taskbar.top) <= 2 ? DockTop - now.Height : now.top,
+        _ => Math.Min(now.top, DockTop - now.Height), // Windows puts it on top of its taskbar, which is lower than the dock. And where it was when it closed in the middle of its animation, it stays: over the dock, it would take the clicks.
     };
 
     // For Fade, which asks from its own thread.
