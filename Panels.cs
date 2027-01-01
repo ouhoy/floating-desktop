@@ -443,8 +443,6 @@ static class Panels
     {
         if (!followed.Add(window)) return;
         Changed(kind, true);
-        bool watch = kind == Kind.Quick && !Motion.On; // for TurnPage. Otherwise Fade does.
-        if (watch) Keys.Watch(true);
         await Task.Delay(100);
         for (int i = 0; i < 10 && Open(window) && IsUsers(PInvoke.GetForegroundWindow()); i++) // or it wouldn't notice a click elsewhere
         {
@@ -460,7 +458,6 @@ static class Panels
             if (PInvoke.GetForegroundWindow() == window) App.Press(VK_ESCAPE); // Windows wouldn't let this app take the focus away again
         }
         followed.Remove(window);
-        if (watch) Keys.Watch(false);
         if (!IsOpen(kind)) Changed(kind, false);
     }
 

@@ -11,7 +11,9 @@ namespace FloatingDesktop;
 /// Windows' own movement still happens, but nobody sees it. This has a thread of its own, because the others wait for Explorer at times.
 static unsafe class Fade
 {
-    const double InTime = 120, OutTime = 80, MoveTime = 220;
+    static double InTime => Motion.On ? 120 : 1;
+    static double OutTime => Motion.On ? 80 : 1;
+    static double MoveTime => Motion.On ? 220 : 1;
 
     /// wait: how long Windows' own movement goes too far to be seen, in ms. From: how far from its place it starts, for those that Windows doesn't move.
     /// Closes: a click inside closes it too, as in a menu.
@@ -87,7 +89,6 @@ static unsafe class Fade
     /// Something of Windows' own is about to open. What is closed now stays invisible until it fades in.
     public static void Arm()
     {
-        if (!Motion.On) return;
         lock (veils)
         {
             Still(1000);
@@ -100,7 +101,6 @@ static unsafe class Fade
     /// Fades in a window that has just opened.
     public static void Come(HWND window, Way way)
     {
-        if (!Motion.On) return;
         lock (veils)
         {
             if (!veils.TryGetValue(window, out var veil)) Cover(window, veil = new(Step.Coming));
@@ -117,7 +117,7 @@ static unsafe class Fade
     {
         lock (veils)
         {
-            if (!Motion.On || !veils.TryGetValue(window, out var veil)) return 0;
+            if (!veils.TryGetValue(window, out var veil)) return 0;
             Go(veil);
         }
         PInvoke.PostThreadMessage(thread, PInvoke.WM_NULL, default, default);
@@ -224,7 +224,7 @@ static unsafe class Fade
                     }
                 }
             else if (what is PInvoke.EVENT_OBJECT_HIDE or PInvoke.EVENT_OBJECT_CLOAKED) { if (veils.ContainsKey(window)) Closed(window); }
-            else if (!veils.ContainsKey(window) && Motion.On && (Panels.IsMenu(window) || what != PInvoke.EVENT_OBJECT_CREATE && Panels.WayOf(window) != null)) Cover(window, new(Step.Armed)); // made just now, or not opened by this app
+            else if (!veils.ContainsKey(window) && (Panels.IsMenu(window) || what != PInvoke.EVENT_OBJECT_CREATE && Panels.WayOf(window) != null)) Cover(window, new(Step.Armed)); // made just now, or not opened by this app
         }
     }
 

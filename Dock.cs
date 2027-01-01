@@ -22,8 +22,10 @@ static class Motion
     public const double TravelTime = 350;
     static readonly Windows.UI.ViewManagement.UISettings settings = new();
 
-    /// Whether the user wants animation effects.
-    public static bool On => settings.AnimationsEnabled || Fade.IsStill;
+    static bool on = settings.AnimationsEnabled;
+
+    /// Whether the user wants animation effects. Fade turns them off for a moment, and that doesn't count.
+    public static bool On => Fade.IsStill ? on : on = settings.AnimationsEnabled;
 
     /// Next to nothing when the user has turned off animation effects in Windows.
     public static TimeSpan Time(double ms) => TimeSpan.FromMilliseconds(On ? ms : 1);
