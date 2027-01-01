@@ -16,6 +16,7 @@ using Windows.Win32.Graphics.Gdi;
 using Windows.Win32.UI.Input.KeyboardAndMouse;
 using Windows.Win32.UI.Shell;
 using Windows.Win32.UI.WindowsAndMessaging;
+using WinRT;
 
 namespace FloatingDesktop;
 
@@ -420,6 +421,14 @@ partial class TaskbarAcrylic : SystemBackdrop
         base.OnTargetConnected(target, root);
         controller.SetSystemBackdropConfiguration(state);
         controller.AddSystemBackdropTarget(target);
+        Smooth(target);
+    }
+
+    /// WinUI cuts round corners out of a material pixel by pixel, without smoothing, and has the switch for that, IContentExternalBackdropLink.ExternalBackdropBorderMode, but doesn't show it to apps yet.
+    static unsafe void Smooth(object target)
+    {
+        if (target is not IWinRTObject known || known.NativeObject.TryAs<WinRT.Interop.IUnknownVftbl>(new Guid("1054bf83-b35b-5fde-8dd7-ac3bb3e6ce27"), out var link) != 0) return;
+        using (link) ((delegate* unmanaged[Stdcall]<nint, int, int>)(*(void***)link.ThisPtr)[8])(link.ThisPtr, (int)CompositionBorderMode.Soft);
     }
 
     protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop target)
